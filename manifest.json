@@ -1,0 +1,24 @@
+{
+  "id": "contextual-family-tree-oaks",
+  "title": "Contextual Family Tree (CFT)",
+  "description": "Lifespan-scaled contextual ancestor visualization ported from jlmborges/ContextualFamilyTrees (Borges 2019): compares spouse lifespans, marriages, divorces, remarriage ticks, birth-order child survival & mortality glyphs, missing dates, and pedigree collapse arrows.",
+  "author": "Przemek Wiech (ported from José Luís Cabral de Moura Borges / CFT)",
+  "homepageUrl": "https://github.com/PeWu/contextual-family-tree-oaks",
+  "protocolVersion": "1",
+  "networkAccess": [],
+  "supportedFormats": ["hub"],
+  "capabilities": {
+    "queries": ["getAll", "getAncestors", "getPeople"],
+    "requiresCompleteDataset": false
+  },
+  "locales": {
+    "pl": {
+      "title": "Kontekstowe drzewo genealogiczne (CFT)",
+      "description": "Wizualizacja przodków w skali długości życia przeniesiona z jlmborges/ContextualFamilyTrees (Borges 2019): porównuje długość życia małżonków, śluby, rozwody, kolejne małżeństwa, symbole przeżywalności dzieci, brakujące daty oraz strzałki załamania rodowodu."
+    },
+    "pt": {
+      "title": "Árvore Genealógica Contextual (CFT)",
+      "description": "Visualização contextual de antepassados à escala da esperança de vida portada de jlmborges/ContextualFamilyTrees (Borges 2019): compara durações de vida dos cônjuges, casamentos, divórcios, recasamentos, glifos de sobrevivência dos filhos, datas em falta e setas de colapso de linhagem."
+    }
+  }
+}

@@ -1,0 +1,5 @@
+allowBuilds:
+  esbuild: true
+minimumReleaseAgeExclude:
+  - '@oaksjs/devtools@0.3.0'
+  - '@oaksjs/plugin@0.1.3'
