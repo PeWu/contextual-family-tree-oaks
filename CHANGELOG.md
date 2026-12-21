@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.1.1] - 2026-12-21
+
+### Fixed
+
+- Defer pointer capture until drag threshold is crossed so single-click selection and double-click re-rooting are not retargeted away from person nodes
+- Toggle `.cft-selected` in place instead of replacing the SVG DOM on selection changes so double-click events fire reliably
+- Set `pointer-events="none"` on decorative union lines, marriage rings, and missing-date dots, and add keyboard focus (`Enter` to re-root, `Space` to select) on person targets
+
 ## [0.1.0] - 2026-12-19
 
 ### Added

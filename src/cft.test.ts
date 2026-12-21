@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { HubData, HubEvent, HubFamily, HubPerson, SimpleDate } from '@oaksjs/plugin';
 import { hubToCftPeople, resolveRootCouples } from './hub-adapter';
 import { getCftStrings } from './i18n';
 import { computeCft } from './preprocessing';
 import { DEFAULT_VISUAL_OPTIONS, renderCftSvg, renderLegendSvg } from './renderer';
+import { ViewportController } from './viewport';
 
 function mkEv(id: string, type: string, date?: SimpleDate): HubEvent {
   return { id, type, date };
@@ -374,6 +375,108 @@ describe('Contextual Family Trees (CFT)', () => {
       expect(legend).toContain('<svg ');
       expect(legend).toContain(strings.legendTitle);
       expect(legend).toContain(strings.stateAncestor);
+    }
+  });
+
+  it('marks decorative overlays pointer-events="none" and person targets keyboard-focusable', () => {
+    const people = hubToCftPeople(buildRichFamilyHub());
+    const rows = computeCft(people, 'I1', 'I2', {
+      generations: 4,
+      referenceYear: 2026,
+      maxAge: 95,
+    });
+    const result = renderCftSvg(
+      {
+        couples: rows,
+        visibleGenerations: 3,
+        referenceYear: 2026,
+        treeName: 'Test Tree',
+      },
+      DEFAULT_VISUAL_OPTIONS,
+      getCftStrings('en'),
+      { selectedPersonId: 'I1' },
+    );
+
+    expect(result.svg).toContain(
+      'class="cft-target cft-selected" data-person-id="I1" tabindex="0" role="button"',
+    );
+    expect(result.svg).toMatch(/<polyline [^>]*pointer-events="none"/);
+    expect(result.svg).toMatch(/<circle [^>]*pointer-events="none"/);
+  });
+
+  it('defers setPointerCapture until drag threshold is crossed so clicks are not retargeted', () => {
+    const stageListeners = new Map<string, Array<(e: unknown) => void>>();
+    const windowListeners = new Map<string, Array<(e: unknown) => void>>();
+    const setPointerCapture = vi.fn();
+    const releasePointerCapture = vi.fn();
+    const addClass = vi.fn();
+    const removeClass = vi.fn();
+
+    const origWindow = globalThis.window;
+    const origResizeObserver = globalThis.ResizeObserver;
+    const fakeWindow = {
+      addEventListener: (type: string, fn: (e: unknown) => void) => {
+        const list = windowListeners.get(type) ?? [];
+        list.push(fn);
+        windowListeners.set(type, list);
+      },
+      removeEventListener: vi.fn(),
+    };
+    class FakeResizeObserver {
+      observe() {}
+      disconnect() {}
+    }
+
+    (globalThis as unknown as { window: unknown }).window = fakeWindow;
+    (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = FakeResizeObserver;
+
+    try {
+      const stageEl = {
+        clientWidth: 800,
+        clientHeight: 600,
+        classList: { add: addClass, remove: removeClass },
+        setPointerCapture,
+        releasePointerCapture,
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+        addEventListener: (type: string, fn: (e: unknown) => void) => {
+          const list = stageListeners.get(type) ?? [];
+          list.push(fn);
+          stageListeners.set(type, list);
+        },
+      } as unknown as HTMLDivElement;
+
+      const canvasWrapEl = {
+        querySelector: () => null,
+      } as unknown as HTMLDivElement;
+
+      const dispatchStage = (type: string, ev: unknown) => {
+        for (const fn of stageListeners.get(type) ?? []) fn(ev);
+      };
+
+      const vp = new ViewportController(stageEl, canvasWrapEl);
+
+      // Plain click (no drag): pointerdown -> small jitter (<= 4px) -> pointerup
+      dispatchStage('pointerdown', { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
+      dispatchStage('pointermove', { buttons: 1, pointerId: 1, clientX: 102, clientY: 101 });
+      dispatchStage('pointerup', { pointerId: 1, clientX: 102, clientY: 101 });
+
+      expect(setPointerCapture).not.toHaveBeenCalled();
+      expect(releasePointerCapture).not.toHaveBeenCalled();
+      expect(vp.wasDragged()).toBe(false);
+
+      // Real drag (> 4px): pointerdown -> move 20px -> pointerup
+      dispatchStage('pointerdown', { button: 0, pointerId: 2, clientX: 100, clientY: 100 });
+      dispatchStage('pointermove', { buttons: 1, pointerId: 2, clientX: 120, clientY: 100 });
+      expect(setPointerCapture).toHaveBeenCalledWith(2);
+      expect(vp.wasDragged()).toBe(true);
+
+      dispatchStage('pointerup', { pointerId: 2, clientX: 120, clientY: 100 });
+      expect(releasePointerCapture).toHaveBeenCalledWith(2);
+
+      vp.dispose();
+    } finally {
+      (globalThis as unknown as { window: unknown }).window = origWindow;
+      (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = origResizeObserver;
     }
   });
 });

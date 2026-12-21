@@ -349,10 +349,14 @@ export class SvgPainter {
 
   private wrapInteractive(inner: string, meta?: InteractiveMeta): string {
     if (!meta || !meta.personId) return inner;
-    const cls = meta.kind === 'label' ? 'cft-label-target' : 'cft-target';
+    const isLabel = meta.kind === 'label';
+    const cls = isLabel ? 'cft-label-target' : 'cft-target';
     const sel = meta.selected ? ' cft-selected' : '';
+    const a11y = isLabel
+      ? ''
+      : ` tabindex="0" role="button"${meta.tooltip ? ` aria-label="${escXml(meta.tooltip)}"` : ''}`;
     const titleEl = meta.tooltip ? `<title>${escXml(meta.tooltip)}</title>` : '';
-    return `<g class="${cls}${sel}" data-person-id="${escXml(meta.personId)}">${titleEl}${inner}</g>`;
+    return `<g class="${cls}${sel}" data-person-id="${escXml(meta.personId)}"${a11y}>${titleEl}${inner}</g>`;
   }
 
   rect(
@@ -370,15 +374,9 @@ export class SvgPainter {
     const r = opts.rounded ? Math.min(W, H) * 0.1 : 0;
     const sw = this.strokeWidth(0.85);
     const rxAttr = r > 0.05 ? ` rx="${fmt(r)}" ry="${fmt(r)}"` : '';
-    let inner =
+    const inner =
       `<rect x="${fmt(X)}" y="${fmt(Y)}" width="${fmt(W)}" height="${fmt(H)}"${rxAttr}` +
       ` fill="${escXml(fill)}" stroke="${escXml(this.options.strokeColor)}" stroke-width="${fmt(sw)}"${this.dashAttr(Boolean(opts.dashed))} />`;
-    if (opts.interactive?.selected) {
-      const selW = Math.max(2.2, sw * 2.2);
-      inner +=
-        `<rect x="${fmt(X - 1)}" y="${fmt(Y - 1)}" width="${fmt(W + 2)}" height="${fmt(H + 2)}"${rxAttr}` +
-        ` fill="none" stroke="${escXml(this.selectedStrokeColor)}" stroke-width="${fmt(selW)}" pointer-events="none" />`;
-    }
     this.elements.push(this.wrapInteractive(inner, opts.interactive));
   }
 
@@ -393,7 +391,7 @@ export class SvgPainter {
       .join(' ');
     this.elements.push(
       `<polyline points="${pts}" fill="none" stroke="${escXml(this.options.strokeColor)}"` +
-        ` stroke-width="${fmt(sw)}" stroke-linecap="round" stroke-linejoin="round"${this.dashAttr(dashed)} />`,
+        ` stroke-width="${fmt(sw)}" stroke-linecap="round" stroke-linejoin="round"${this.dashAttr(dashed)} pointer-events="none" />`,
     );
   }
 
@@ -410,7 +408,7 @@ export class SvgPainter {
     for (let i = 0; i <= count; i++) {
       const X = start + (span * i) / count;
       parts.push(
-        `<circle cx="${fmt(X)}" cy="${fmt(Y)}" r="${fmt(radius)}" fill="${escXml(this.options.strokeColor)}" />`,
+        `<circle cx="${fmt(X)}" cy="${fmt(Y)}" r="${fmt(radius)}" fill="${escXml(this.options.strokeColor)}" pointer-events="none" />`,
       );
     }
     this.elements.push(parts.join(''));
@@ -456,11 +454,7 @@ export class SvgPainter {
     cmds.push('Z');
     const strokeAttrs =
       lw > 0
-        ? ` stroke="${escXml(interactive?.selected ? this.selectedStrokeColor : this.options.strokeColor)}" stroke-width="${fmt(
-            interactive?.selected
-              ? Math.max(1.8, this.strokeWidth(lw) * 1.8)
-              : this.strokeWidth(lw),
-          )}"`
+        ? ` stroke="${escXml(this.options.strokeColor)}" stroke-width="${fmt(this.strokeWidth(lw))}"`
         : ' stroke="none"';
     const pathEl = `<path d="${cmds.join(' ')}" fill="${escXml(fill)}"${strokeAttrs} />`;
     this.elements.push(this.wrapInteractive(pathEl, interactive));
@@ -482,7 +476,7 @@ export class SvgPainter {
     const sw = this.strokeWidth(UNION_LINE_WEIGHT, UNION_MIN_WIDTH);
     this.elements.push(
       `<circle cx="${fmt(cx)}" cy="${fmt(cy)}" r="${fmt(radius)}" fill="${escXml(fill)}"` +
-        ` fill-opacity="${fmt(this.options.ringAlpha)}" stroke="${escXml(this.options.strokeColor)}" stroke-width="${fmt(sw)}" />`,
+        ` fill-opacity="${fmt(this.options.ringAlpha)}" stroke="${escXml(this.options.strokeColor)}" stroke-width="${fmt(sw)}" pointer-events="none" />`,
     );
   }
 

@@ -205,10 +205,20 @@ function updateToolbar(): void {
   toolbarEl.appendChild(mkBtn(s.btnFit, s.btnFit, () => viewport?.fitToViewport()));
 }
 
-/** Finds the closest person ID from a pointer click event inside the SVG stage. */
-function findTargetPerson(ev: MouseEvent): string | null {
+/** Finds the closest person ID from a pointer or keyboard event inside the SVG stage. */
+function findTargetPerson(ev: Event): string | null {
   const el = (ev.target as Element | null)?.closest?.('[data-person-id]');
   return el?.getAttribute('data-person-id') ?? null;
+}
+
+/** Updates `.cft-selected` classes in place without replacing the SVG DOM (preserving dblclick). */
+function updateSelectionInDom(): void {
+  if (!canvasWrapEl) return;
+  const targets = canvasWrapEl.querySelectorAll<SVGGElement>('[data-person-id]');
+  for (const el of targets) {
+    const pid = el.getAttribute('data-person-id');
+    el.classList.toggle('cft-selected', Boolean(selectedPersonId && pid === selectedPersonId));
+  }
 }
 
 /** Creates the plugin DOM shell and binds interactive event handlers once. */
@@ -256,18 +266,34 @@ function ensureDom(): void {
   stageEl.addEventListener('click', (e) => {
     if (viewport?.wasDragged()) return;
     const pid = findTargetPerson(e);
-    if (pid) {
-      selectedPersonId = pid;
-      ctxRef?.selectPerson(pid);
-      renderSvgOnly();
-      updateSelectionPill();
-    }
+    if (!pid) return;
+    if (e.detail >= 2) return;
+    selectedPersonId = pid;
+    ctxRef?.selectPerson(pid);
+    updateSelectionInDom();
+    updateSelectionPill();
   });
 
   stageEl.addEventListener('dblclick', (e) => {
+    if (viewport?.wasDragged()) return;
     const pid = findTargetPerson(e);
     if (pid) {
       ctxRef?.setRootPerson(pid);
+    }
+  });
+
+  stageEl.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const pid = findTargetPerson(e);
+    if (!pid) return;
+    e.preventDefault();
+    if (e.key === 'Enter') {
+      ctxRef?.setRootPerson(pid);
+    } else {
+      selectedPersonId = pid;
+      ctxRef?.selectPerson(pid);
+      updateSelectionInDom();
+      updateSelectionPill();
     }
   });
 
@@ -421,7 +447,7 @@ createPlugin<'hub'>({
 
   onSelectedPersonChange(personId) {
     selectedPersonId = personId;
-    renderSvgOnly();
+    updateSelectionInDom();
     updateSelectionPill();
   },
 
@@ -446,6 +472,11 @@ createPlugin<'hub'>({
     injectStyles();
     renderSvgOnly();
     if (legendOpen) renderLegendModal();
+  },
+
+  onDestroy() {
+    viewport?.dispose();
+    viewport = null;
   },
 
   async onExport(format, options) {

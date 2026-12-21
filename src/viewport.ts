@@ -15,6 +15,7 @@ export class ViewportController {
   private fitted = false;
   private dragMoved = false;
   private resizeObserver: ResizeObserver | null = null;
+  private cleanupWindowListeners: (() => void) | null = null;
 
   constructor(
     private readonly stageEl: HTMLDivElement,
@@ -77,10 +78,12 @@ export class ViewportController {
     this.applyTransform();
   }
 
-  /** Disconnects observers when disposing the viewport. */
+  /** Disconnects observers and window listeners when disposing the viewport. */
   dispose(): void {
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
+    this.cleanupWindowListeners?.();
+    this.cleanupWindowListeners = null;
   }
 
   private applyTransform(): void {
@@ -98,6 +101,8 @@ export class ViewportController {
 
   private bindInteractions(): void {
     let dragging = false;
+    let pointerCaptured = false;
+    let activePointerId: number | null = null;
     let dragStartX = 0;
     let dragStartY = 0;
     let originPanX = 0;
@@ -106,38 +111,62 @@ export class ViewportController {
     this.stageEl.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       dragging = true;
+      pointerCaptured = false;
+      activePointerId = e.pointerId;
       this.dragMoved = false;
       dragStartX = e.clientX;
       dragStartY = e.clientY;
       originPanX = this.panX;
       originPanY = this.panY;
-      this.stageEl.classList.add('dragging');
-      this.stageEl.setPointerCapture(e.pointerId);
     });
 
     this.stageEl.addEventListener('pointermove', (e) => {
-      if (!dragging) return;
+      if (!dragging || activePointerId !== e.pointerId) return;
+      if (e.buttons !== undefined && (e.buttons & 1) === 0) {
+        endDrag(e);
+        return;
+      }
       const dx = e.clientX - dragStartX;
       const dy = e.clientY - dragStartY;
-      if (Math.hypot(dx, dy) > 4) this.dragMoved = true;
+      if (!this.dragMoved && Math.hypot(dx, dy) > 4) {
+        this.dragMoved = true;
+        this.stageEl.classList.add('dragging');
+        try {
+          this.stageEl.setPointerCapture(e.pointerId);
+          pointerCaptured = true;
+        } catch {
+          // ignore if pointer capture is unsupported
+        }
+      }
+      if (!this.dragMoved) return;
       this.panX = originPanX + dx;
       this.panY = originPanY + dy;
       this.applyTransform();
     });
 
     const endDrag = (e: PointerEvent) => {
-      if (!dragging) return;
+      if (!dragging || activePointerId !== e.pointerId) return;
       dragging = false;
+      activePointerId = null;
       this.stageEl.classList.remove('dragging');
-      try {
-        this.stageEl.releasePointerCapture(e.pointerId);
-      } catch {
-        // ignore if pointer was not captured
+      if (pointerCaptured) {
+        pointerCaptured = false;
+        try {
+          this.stageEl.releasePointerCapture(e.pointerId);
+        } catch {
+          // ignore if pointer was not captured
+        }
       }
     };
 
     this.stageEl.addEventListener('pointerup', endDrag);
     this.stageEl.addEventListener('pointercancel', endDrag);
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
+    this.cleanupWindowListeners = () => {
+      window.removeEventListener('pointerup', endDrag);
+      window.removeEventListener('pointercancel', endDrag);
+    };
 
     this.stageEl.addEventListener(
       'wheel',
