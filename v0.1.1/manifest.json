@@ -1,0 +1,58 @@
+{
+  "id": "contextual-family-tree-oaks",
+  "title": "Contextual Family Tree (CFT)",
+  "description": "Lifespan-scaled contextual ancestor visualization ported from jlmborges/ContextualFamilyTrees (Borges 2019): compares spouse lifespans, marriages, divorces, remarriage ticks, birth-order child survival & mortality glyphs, missing dates, and pedigree collapse arrows.",
+  "author": "Przemek Wiech (ported from José Luís Cabral de Moura Borges / CFT)",
+  "homepageUrl": "https://github.com/PeWu/contextual-family-tree-oaks",
+  "protocolVersion": "1",
+  "networkAccess": [],
+  "supportedFormats": [
+    "hub"
+  ],
+  "capabilities": {
+    "queries": [
+      "getAll",
+      "getAncestors",
+      "getPeople"
+    ],
+    "requiresCompleteDataset": false
+  },
+  "locales": {
+    "pl": {
+      "title": "Kontekstowe drzewo genealogiczne (CFT)",
+      "description": "Wizualizacja przodków w skali długości życia przeniesiona z jlmborges/ContextualFamilyTrees (Borges 2019): porównuje długość życia małżonków, śluby, rozwody, kolejne małżeństwa, symbole przeżywalności dzieci, brakujące daty oraz strzałki załamania rodowodu.",
+      "readme": "Kontekstowe drzewa genealogiczne (CFT) przeniesione z **[jlmborges/ContextualFamilyTrees](https://github.com/jlmborges/ContextualFamilyTrees)** (Borges, 2019, _Information Visualization_; licencja źródłowa `GPL-2.0-or-later`, publikowane tutaj na licencji `GPL-3.0-or-later`, Copyright © 2019–2026 José Luís Cabral de Moura Borges) dla środowisk OAKS v1 działających offline.\n\n### Najważniejsze funkcje\n\n- **Chronologiczne ramki par:** Każda para przodków jest rysowana we wspólnej skali czasu wyrównanej wzdłuż linii ślubu, pokazując różnicę wieku, długość życia i okres wdowieństwa.\n- **Bogate symbole kontekstu rodzinnego:**\n  - Ciągłe i przerywane linie związku z pierścieniami ślubu i rozwodu oraz boczne znaczniki poprzednich i kolejnych małżeństw.\n  - Kropkowane krawędzie dla oszacowanych brakujących dat oraz przerywane puste ramki przy braku dat.\n  - **Symbole dzieci** w kolejności urodzenia kodujące płeć, śmiertelność niemowląt (< 5 lat), śmierć małoletnich (5–17 lat), brak dalszych informacji, partnera bez potomków, potomków oraz bezpośrednich przodków.\n- **Załamanie rodowodu:** Powtarzające się pary przodków rysowane są raz, z zakrzywionymi strzałkami Béziera łączącymi wszystkie gałęzie.\n- **Interaktywna nawigacja i eksport:** Wbudowana graficzna Legenda, przełącznik par dla wielu małżeństw, powiększanie kółkiem i przesuwanie przeciąganiem, kliknięcie zaznaczające osobę, dwukrotne kliknięcie zmieniające osobę główną, lokalizacja EN/PL/PT oraz eksport do **SVG**, **PNG** i druku (HTML)."
+    },
+    "pt": {
+      "title": "Árvore Genealógica Contextual (CFT)",
+      "description": "Visualização contextual de antepassados à escala da esperança de vida portada de jlmborges/ContextualFamilyTrees (Borges 2019): compara durações de vida dos cônjuges, casamentos, divórcios, recasamentos, glifos de sobrevivência dos filhos, datas em falta e setas de colapso de linhagem.",
+      "readme": "Árvores Genealógicas Contextuais (CFT) portadas de **[jlmborges/ContextualFamilyTrees](https://github.com/jlmborges/ContextualFamilyTrees)** (Borges, 2019, _Information Visualization_; original sob `GPL-2.0-or-later`, publicado aqui sob `GPL-3.0-or-later`, Copyright © 2019–2026 José Luís Cabral de Moura Borges) para ambientes OAKS v1 offline.\n\n### Destaques\n\n- **Caixas cronológicas de casais:** Cada casal de antepassados é desenhado numa escala temporal partilhada e alinhada pela linha de casamento, evidenciando diferenças de idade, longevidade e viuvez.\n- **Glifos ricos de contexto familiar:**\n  - Linhas de união contínuas e tracejadas com alianças entrelaçadas para casamento e divórcio, além de traços laterais para casamentos anteriores e posteriores.\n  - Extremos pontilhados para datas estimadas e caixas vazias tracejadas quando faltam datas.\n  - **Glifos de filhos** por ordem de nascimento indicando sexo, mortalidade infantil (< 5 anos), morte na menoridade (5–17 anos), destino desconhecido, cônjuge sem descendentes, descendentes e antepassados diretos.\n- **Colapso de linhagem:** Casais repetidos são desenhados uma única vez com setas de Bézier ligando cada ramo descendente.\n- **Exploração interativa e exportação:** Legenda gráfica integrada, seletor de casal para múltiplos casamentos, zoom com roda e arrastamento, clique para selecionar, duplo clique para centrar, localização EN/PL/PT e exportação em **SVG**, **PNG** e HTML imprimível."
+    }
+  },
+  "version": "0.1.1",
+  "license": "GPL-3.0-or-later",
+  "repositoryUrl": "https://github.com/PeWu/contextual-family-tree-oaks",
+  "readme": "Contextual Family Trees (CFT) ported from **[jlmborges/ContextualFamilyTrees](https://github.com/jlmborges/ContextualFamilyTrees)** (Borges, 2019, _Information Visualization_; upstream `GPL-2.0-or-later`, published here as `GPL-3.0-or-later`, Copyright © 2019–2026 José Luís Cabral de Moura Borges) for offline OAKS v1 hosts.\n\n### Highlights\n\n- **Chronological couple boxes:** Each ancestor couple is drawn on a shared time scale aligned at their marriage line, revealing age differences, longevity, and who outlived whom.\n- **Rich family context glyphs:**\n  - Solid and dashed union lines with interlocking rings for marriage and divorce, plus outer-edge ticks for previous and subsequent marriages.\n  - Dotted endpoints for estimated missing dates and dashed empty boxes when dates are absent.\n  - Birth-order **child glyphs** under each couple encoding sex, infant mortality (< 5 yr), minor mortality (5–17 yr), unknown fate, partner without descendants, descendants, and direct ancestors.\n- **Pedigree collapse:** Repeated ancestor couples are drawn once with curved Bézier arrows linking every descending branch.\n- **Interactive exploration & exports:** Built-in full graphical Legend modal, couple switcher for multiple marriages, wheel zoom & drag pan, click to select, double-click to re-root, EN/PL/PT localization, and **SVG**, **PNG**, and printable HTML exports.",
+  "changelog": [
+    {
+      "version": "0.1.1",
+      "date": "2026-12-21",
+      "changes": [
+        "Defer pointer capture until drag threshold is crossed so single-click selection and double-click re-rooting are not retargeted away from person nodes",
+        "Toggle `.cft-selected` in place instead of replacing the SVG DOM on selection changes so double-click events fire reliably",
+        "Set `pointer-events=\"none\"` on decorative union lines, marriage rings, and missing-date dots, and add keyboard focus (`Enter` to re-root, `Space` to select) on person targets"
+      ]
+    },
+    {
+      "version": "0.1.0",
+      "date": "2026-12-19",
+      "changes": [
+        "Initial standalone OAKS v1 release ported from José Luís Cabral de Moura Borges' Contextual Family Trees (CFT)",
+        "Includes CFT preprocessing and lifespan geometry, all 7 child survival/mortality glyphs, marriage/divorce rings, remarriage ticks, pedigree-collapse Bézier routing, interactive graphical Legend modal, couple switcher, light/dark themes, EN/PL/PT localization, and SVG/PNG/printable HTML exports"
+      ]
+    }
+  ],
+  "releaseDate": "2026-12-21",
+  "bundleUrl": "https://pewu.github.io/contextual-family-tree-oaks/v0.1.1/plugin.js",
+  "sha256": "a58e15812ec7fc776ef178ebfd84062fb1beff7fe1fecf142e4cf1bff31ae50e"
+}
