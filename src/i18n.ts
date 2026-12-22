@@ -40,6 +40,11 @@ export interface CftStrings {
   btnFocusRoot: string;
   coupleLabel: string;
   parentsCoupleNote: (personName: string) => string;
+  loading: string;
+  retry: string;
+  loadError: string;
+  partial: string;
+  selected: string;
   noCoupleEmpty: string;
   secTree: string;
   secDisplay: string;
@@ -101,6 +106,11 @@ export function getCftStrings(locale: string): CftStrings {
       btnFocusRoot: 'Ustaw jako osobę główną',
       coupleLabel: 'Para główna:',
       parentsCoupleNote: (name) => `${name} nie ma pełnego związku — pokazano parę rodziców.`,
+      loading: 'Wczytywanie…',
+      retry: 'Spróbuj ponownie',
+      loadError: 'Nie udało się wczytać danych.',
+      partial: 'Ograniczony zakres danych. Niektóre gałęzie mogą być niepełne.',
+      selected: 'Wybrana osoba',
       noCoupleEmpty: 'Brak pełnej pary (oboje partnerzy muszą być znani) do wyrysowania CFT.',
       secTree: 'Drzewo i skala czasu',
       secDisplay: 'Wygląd i etykiety',
@@ -161,6 +171,11 @@ export function getCftStrings(locale: string): CftStrings {
       btnFocusRoot: 'Mostrar gráfico para esta pessoa',
       coupleLabel: 'Casal raiz:',
       parentsCoupleNote: (name) => `${name} sem casal completo — a mostrar o casal dos pais.`,
+      loading: 'A carregar…',
+      retry: 'Tentar novamente',
+      loadError: 'Não foi possível carregar os dados.',
+      partial: 'Dados limitados. Alguns ramos podem estar incompletos.',
+      selected: 'Pessoa selecionada',
       noCoupleEmpty: 'Nenhum casal completo encontrado para desenhar a CFT.',
       secTree: 'Árvore e escala temporal',
       secDisplay: 'Apresentação e etiquetas',
@@ -220,6 +235,11 @@ export function getCftStrings(locale: string): CftStrings {
     btnFocusRoot: 'Show chart for this person',
     coupleLabel: 'Root couple:',
     parentsCoupleNote: (name) => `${name} has no complete couple — showing parents' couple.`,
+    loading: 'Loading…',
+    retry: 'Retry',
+    loadError: 'Could not load family data.',
+    partial: 'Limited data. Some branches may be incomplete.',
+    selected: 'Selected person',
     noCoupleEmpty:
       'No complete couple (both partners known) found to render a Contextual Family Tree.',
     secTree: 'Tree & Time Scale',

@@ -295,6 +295,7 @@ function measureTextPx(text: string, fontSizePx: number): number {
 }
 
 export interface SvgPainterConfig {
+  staticArt?: boolean;
   width: number;
   height: number;
   options: CftVisualOptions;
@@ -322,7 +323,7 @@ export class SvgPainter {
   readonly selectedStrokeColor: string;
   readonly elements: string[] = [];
 
-  constructor(cfg: SvgPainterConfig) {
+  constructor(private readonly cfg: SvgPainterConfig) {
     this.w = cfg.width;
     this.h = cfg.height;
     this.options = cfg.options;
@@ -352,9 +353,10 @@ export class SvgPainter {
     const isLabel = meta.kind === 'label';
     const cls = isLabel ? 'cft-label-target' : 'cft-target';
     const sel = meta.selected ? ' cft-selected' : '';
-    const a11y = isLabel
-      ? ''
-      : ` tabindex="0" role="button"${meta.tooltip ? ` aria-label="${escXml(meta.tooltip)}"` : ''}`;
+    const a11y =
+      isLabel || this.cfg.staticArt
+        ? ''
+        : ` tabindex="0" role="button" aria-pressed="${!!meta.selected}"${meta.tooltip ? ` aria-label="${escXml(meta.tooltip)}"` : ''}`;
     const titleEl = meta.tooltip ? `<title>${escXml(meta.tooltip)}</title>` : '';
     return `<g class="${cls}${sel}" data-person-id="${escXml(meta.personId)}"${a11y}>${titleEl}${inner}</g>`;
   }

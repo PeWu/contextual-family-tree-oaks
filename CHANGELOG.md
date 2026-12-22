@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.1.2] - 2026-12-22
+
+- Upgrade to @oaksjs/plugin 0.1.9 and @oaksjs/devtools 0.3.4.
+- Prevent isolated roots from showing unrelated couples, preserve children when switching partners, load partner ancestry for lazy sources, improve error recovery, settings reset, accessibility, zoom bounds, and resize fitting.
+
 ## [0.1.1] - 2026-12-21
 
 ### Fixed

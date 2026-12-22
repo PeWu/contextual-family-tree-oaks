@@ -60,7 +60,7 @@ export async function exportCftChart(params: {
   const exportTheme: ThemeMode = format === 'print-html' ? 'light' : theme;
   const opts = buildOptions(exportTheme);
   const { svg, width, height, title } = renderCftSvg(payload, opts, strings, {
-    selectedPersonId: null,
+    staticArt: true,
     personNames,
   });
 

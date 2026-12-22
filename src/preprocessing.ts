@@ -275,7 +275,7 @@ export function computeCft(
       if (father) descendantIds.add(father);
       if (mother) descendantIds.add(mother);
       if (father && mother && father !== mother) {
-        const pairKey = `${father}\0${mother}`;
+        const pairKey = coupleKey(father, mother);
         if (!seenPairs.has(pairKey)) {
           seenPairs.add(pairKey);
           const list = childrenByParents.get(pairKey);
@@ -363,7 +363,7 @@ export function computeCft(
     };
 
     if (h || w) {
-      const pairKey = `${hid}\0${mid}`;
+      const pairKey = coupleKey(hid, mid);
       const children = [...(childrenByParents.get(pairKey) ?? [])].sort((a, b) => {
         const ay = dateYear(a.birth);
         const by = dateYear(b.birth);
@@ -414,4 +414,8 @@ export function computeCft(
   }
 
   return output;
+}
+
+export function coupleKey(a: string, b: string): string {
+  return JSON.stringify([a, b].sort());
 }

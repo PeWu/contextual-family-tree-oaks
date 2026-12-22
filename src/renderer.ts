@@ -537,7 +537,7 @@ function drawCouple(
       const interactive = childId
         ? {
             personId: childId,
-            tooltip: childName || undefined,
+            tooltip: childName || 'N.N.',
             kind: 'child' as const,
             selected: Boolean(selectedPersonId && childId === selectedPersonId),
           }
@@ -1073,6 +1073,7 @@ function fitFooterSize(
 }
 
 export interface RenderOptionsExtra {
+  staticArt?: boolean;
   width?: number;
   height?: number;
   selectedPersonId?: string | null;
@@ -1127,6 +1128,7 @@ export function renderCftSvg(
   const ty = h - th;
 
   const treePainter = new SvgPainter({
+    staticArt: extra.staticArt,
     width: tw,
     height: th,
     options,
@@ -1175,7 +1177,7 @@ export function renderCftSvg(
 
   const clipId = 'cft-tree-clip';
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="cft-svg" role="img" aria-label="${escXml(title)}">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="cft-svg" role="${extra.staticArt ? 'img' : 'region'}" aria-label="${escXml(title)}">` +
     `<defs><clipPath id="${clipId}"><rect x="0" y="${band.toFixed(2)}" width="${w}" height="${(h - band).toFixed(2)}" /></clipPath></defs>` +
     `<rect x="0" y="0" width="${w}" height="${h}" fill="${escXml(options.backgroundColor)}" />` +
     `<g clip-path="url(#${clipId})">${treePainter.elements.join('')}</g>` +

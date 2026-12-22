@@ -6,7 +6,7 @@
  */
 
 import type { HubData, HubEvent, HubFamily, HubPerson, SimpleDate } from '@oaksjs/plugin';
-import { compareMarriageDates } from './preprocessing.js';
+import { coupleKey, compareMarriageDates } from './preprocessing.js';
 import type {
   CftDate,
   CftMarriage,
@@ -289,7 +289,7 @@ export function hubToCftPeople(hub: HubData): Map<string, CftPerson> {
     const fullName =
       hp.primaryName.full?.trim() ||
       [hp.primaryName.given, hp.primaryName.surname].filter(Boolean).join(' ').trim() ||
-      hp.id;
+      'N.N.';
 
     out.set(hp.id, {
       id: hp.id,
@@ -313,8 +313,7 @@ export function hubToCftPeople(hub: HubData): Map<string, CftPerson> {
 
 /**
  * Find all complete root couples available for `personId` (ordered by marriage date).
- * If the person has no complete marriage, falls back to their complete parents' couple,
- * or finally any complete couple in the loaded dataset so the canvas is never needlessly blank.
+ * If the person has no complete marriage, falls back to their complete parents' couple only.
  */
 export function resolveRootCouples(
   people: Map<string, CftPerson>,
@@ -330,7 +329,7 @@ export function resolveRootCouples(
     const h = people.get(hid);
     const w = people.get(mid);
     if (!h || !w || hid === mid) return null;
-    const key = `${hid}|${mid}`;
+    const key = coupleKey(hid, mid);
     if (seen.has(key)) return null;
     seen.add(key);
     const yr = sortDate?.year ? ` (${sortDate.year})` : '';
@@ -376,18 +375,5 @@ export function resolveRootCouples(
     }
   }
 
-  // Fallback 2: find first complete couple in dataset (preferring youngest generation)
-  const fallback: CoupleChoice[] = [];
-  for (const p of people.values()) {
-    for (const m of p.marriages) {
-      const sp = people.get(m.spouse);
-      if (!sp) continue;
-      const hid = p.sex === 'F' && sp.sex !== 'F' ? sp.id : p.id;
-      const mid = hid === p.id ? sp.id : p.id;
-      const ch = makeChoice(hid, mid, m.date, false);
-      if (ch) fallback.push(ch);
-    }
-  }
-  fallback.sort((a, b) => compareMarriageDates(b.sortDate, a.sortDate));
-  return fallback.slice(0, 1);
+  return [];
 }

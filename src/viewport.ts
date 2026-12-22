@@ -13,6 +13,7 @@ export class ViewportController {
   private svgWidth = 1600;
   private svgHeight = 989;
   private fitted = false;
+  private manual = false;
   private dragMoved = false;
   private resizeObserver: ResizeObserver | null = null;
   private cleanupWindowListeners: (() => void) | null = null;
@@ -48,6 +49,7 @@ export class ViewportController {
   /** Clears viewport state when rendering an empty-state placeholder. */
   clearTransform(): void {
     this.fitted = false;
+    this.manual = false;
   }
 
   /** Fits the current SVG dimensions cleanly inside the stage viewport. */
@@ -58,7 +60,8 @@ export class ViewportController {
     const pad = 12;
     const scaleX = (vw - pad * 2) / this.svgWidth;
     const scaleY = (vh - pad * 2) / this.svgHeight;
-    this.zoom = Math.max(0.1, Math.min(scaleX, scaleY));
+    this.manual = false;
+    this.zoom = clamp(Math.min(scaleX, scaleY), 0.001, 12);
     this.panX = (vw - this.svgWidth * this.zoom) / 2;
     this.panY = (vh - this.svgHeight * this.zoom) / 2;
     this.fitted = true;
@@ -70,7 +73,8 @@ export class ViewportController {
     const rect = this.stageEl.getBoundingClientRect();
     const cx = clientX !== undefined ? clientX - rect.left : rect.width / 2;
     const cy = clientY !== undefined ? clientY - rect.top : rect.height / 2;
-    const nextZoom = clamp(this.zoom * factor, 0.2, 12);
+    this.manual = true;
+    const nextZoom = clamp(this.zoom * factor, 0.001, 12);
     const ratio = nextZoom / this.zoom;
     this.panX = cx - (cx - this.panX) * ratio;
     this.panY = cy - (cy - this.panY) * ratio;
@@ -130,6 +134,7 @@ export class ViewportController {
       const dy = e.clientY - dragStartY;
       if (!this.dragMoved && Math.hypot(dx, dy) > 4) {
         this.dragMoved = true;
+        this.manual = true;
         this.stageEl.classList.add('dragging');
         try {
           this.stageEl.setPointerCapture(e.pointerId);
@@ -179,7 +184,7 @@ export class ViewportController {
     );
 
     this.resizeObserver = new ResizeObserver(() => {
-      if (!this.fitted) {
+      if (!this.manual) {
         this.fitToViewport();
       } else {
         this.applyTransform();

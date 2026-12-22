@@ -29,6 +29,7 @@
 }
 
 html,
+#app,
 body {
   margin: 0;
   padding: 0;
@@ -101,8 +102,8 @@ body {
 
 .cft-toolbar {
   position: absolute;
-  top: 12px;
-  right: 12px;
+  bottom: 14px;
+  right: 14px;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -155,7 +156,7 @@ body {
   box-shadow: 0 2px 10px rgba(0, 0, 0, var(--cft-shadow-alpha));
   font-size: 12px;
   z-index: 20;
-  max-width: calc(100% - 260px);
+  max-width: calc(100% - 24px);
 }
 
 .cft-couple-bar.visible {
@@ -176,6 +177,7 @@ body {
   padding: 3px 6px;
   font-size: 12px;
   max-width: 280px;
+  min-width: 0;
 }
 
 .cft-couple-note {
@@ -186,7 +188,8 @@ body {
 .cft-selection-pill {
   position: absolute;
   left: 12px;
-  bottom: 12px;
+  bottom: 64px;
+  max-width: calc(100% - 24px);
   display: none;
   align-items: center;
   gap: 8px;
@@ -283,4 +286,37 @@ body {
   width: 100%;
   height: auto;
   max-width: 640px;
+}
+
+.cft-notice {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  max-width: calc(100% - 24px);
+  color: var(--cft-text);
+  background: var(--cft-panel-bg);
+  border: 1px solid var(--cft-panel-border);
+  border-radius: 6px;
+  cursor: pointer;
+  padding: 5px;
+  font-size: 12px;
+}
+.cft-root:has(.cft-notice:not([hidden])) .cft-couple-bar {
+  top: 68px;
+}
+.cft-selection-pill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cft-selection-pill button {
+  flex-shrink: 0;
+  max-width: 75%;
+}
+.cft-empty {
+  gap: 12px;
+  flex-direction: column;
+}
+.cft-root :is(button, select):focus-visible {
+  outline: 2px solid var(--cft-accent);
 }

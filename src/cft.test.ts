@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { HubData, HubEvent, HubFamily, HubPerson, SimpleDate } from '@oaksjs/plugin';
 import { hubToCftPeople, resolveRootCouples } from './hub-adapter';
 import { getCftStrings } from './i18n';
-import { computeCft } from './preprocessing';
+import { loadGraph } from './loader';
+import { computeCft, coupleKey } from './preprocessing';
 import { DEFAULT_VISUAL_OPTIONS, renderCftSvg, renderLegendSvg } from './renderer';
 import { ViewportController } from './viewport';
 
@@ -288,6 +289,66 @@ describe('Contextual Family Trees (CFT)', () => {
     expect(fallback[0].fromParents).toBe(true);
   });
 
+  it('never substitutes unrelated unions and uses structured names', () => {
+    const hub = buildRichFamilyHub();
+    const person = mkPerson({ id: 'orphan', sex: 'U', given: '', surname: 'Smith' });
+    person.primaryName.full = '';
+    hub.people.push(person);
+    const people = hubToCftPeople(hub);
+    expect(people.get('orphan')?.name).toBe('Smith');
+    for (const id of ['orphan', 'missing', null])
+      expect(resolveRootCouples(people, id)).toEqual([]);
+    expect(coupleKey('A|B', 'C')).not.toBe(coupleKey('A', 'B|C'));
+  });
+  it.each(['M', 'F', 'U'] as const)('keeps children when either %s partner is root', (sex) => {
+    const hub = buildRichFamilyHub();
+    for (const p of hub.people) if (['I1', 'I2'].includes(p.id)) p.sex = sex;
+    const people = hubToCftPeople(hub);
+    const child = people.get('C1')!;
+    child.biologicalParentPairs.push(['I2', 'I1']);
+    for (const id of ['I1', 'I2']) {
+      const pair = resolveRootCouples(people, id).find((c) => c.key === coupleKey('I1', 'I2'))!;
+      const root = computeCft(people, pair.husbandId, pair.wifeId, {
+        generations: 4,
+        referenceYear: 2026,
+        maxAge: 95,
+      })[0];
+      expect(root.child_ids).toEqual(['C1', 'C2', 'C3', 'C4', 'C5']);
+      expect(root.status).toBe('imscg');
+    }
+  });
+  it('queries both sides of the chosen union and caps context seeds', async () => {
+    const hub = buildRichFamilyHub();
+    const getAncestors = vi.fn(async ({ personId }: { personId: string }) => ({
+      data: {
+        people: Array.from({ length: 251 }, (_, i) =>
+          mkPerson({ id: personId + '-' + i, sex: 'U', given: '', surname: '' }),
+        ),
+        families: [],
+      },
+    }));
+    const getPeople = vi.fn(async (_params: { ids: string[] }) => ({ data: hub }));
+    const ctx = { init: {}, getPeople, getAncestors };
+    for (const id of ['I2', 'I1_EX']) {
+      const result = await loadGraph(
+        ctx as never,
+        'I1',
+        coupleKey('I1', id),
+        5,
+        new AbortController().signal,
+      );
+      expect(result.partial).toBe(true);
+      expect(result.people.has(id + '-250')).toBe(true);
+      expect(result.people.has('I1-250')).toBe(true);
+      expect(getPeople.mock.calls.at(-1)![0].ids).toHaveLength(250);
+    }
+    expect(getAncestors.mock.calls.map(([arg]) => arg.personId)).toEqual([
+      'I1',
+      'I2',
+      'I1',
+      'I1_EX',
+    ]);
+  });
   it('classifies all 7 child statuses, multiple marriages, divorce, and pedigree collapse', () => {
     const people = hubToCftPeople(buildRichFamilyHub());
     const rows = computeCft(people, 'I1', 'I2', {
@@ -400,6 +461,16 @@ describe('Contextual Family Trees (CFT)', () => {
     expect(result.svg).toContain(
       'class="cft-target cft-selected" data-person-id="I1" tabindex="0" role="button"',
     );
+    expect(result.svg).toContain('role="region"');
+    expect(result.svg).toContain('aria-pressed="true"');
+    const art = renderCftSvg(
+      { couples: rows, visibleGenerations: 3, referenceYear: 2026, treeName: 'Test' },
+      DEFAULT_VISUAL_OPTIONS,
+      getCftStrings('en'),
+      { staticArt: true },
+    );
+    expect(art.svg).toContain('role="img"');
+    expect(art.svg).not.toMatch(/tabindex|role="button"|aria-pressed/);
     expect(result.svg).toMatch(/<polyline [^>]*pointer-events="none"/);
     expect(result.svg).toMatch(/<circle [^>]*pointer-events="none"/);
   });
@@ -422,7 +493,11 @@ describe('Contextual Family Trees (CFT)', () => {
       },
       removeEventListener: vi.fn(),
     };
+    let resize: () => void = () => {};
     class FakeResizeObserver {
+      constructor(fn: () => void) {
+        resize = fn;
+      }
       observe() {}
       disconnect() {}
     }
@@ -445,8 +520,13 @@ describe('Contextual Family Trees (CFT)', () => {
         },
       } as unknown as HTMLDivElement;
 
+      let viewBox = '';
       const canvasWrapEl = {
-        querySelector: () => null,
+        querySelector: () => ({
+          setAttribute: (_: string, v: string) => {
+            viewBox = v;
+          },
+        }),
       } as unknown as HTMLDivElement;
 
       const dispatchStage = (type: string, ev: unknown) => {
@@ -455,6 +535,18 @@ describe('Contextual Family Trees (CFT)', () => {
 
       const vp = new ViewportController(stageEl, canvasWrapEl);
 
+      const width = () => Number(viewBox.split(' ')[2]);
+      vp.fitToViewport();
+      Object.assign(stageEl, { clientWidth: 324 });
+      resize();
+      expect(width()).toBeCloseTo(1728);
+      const fit = width();
+      vp.zoomAt(0.8);
+      expect(width()).toBeGreaterThan(fit);
+      const manual = width();
+      Object.assign(stageEl, { clientWidth: 648 });
+      resize();
+      expect(width()).toBeCloseTo(2 * manual);
       // Plain click (no drag): pointerdown -> small jitter (<= 4px) -> pointerup
       dispatchStage('pointerdown', { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
       dispatchStage('pointermove', { buttons: 1, pointerId: 1, clientX: 102, clientY: 101 });

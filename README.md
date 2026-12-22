@@ -8,7 +8,7 @@ Lifespan-scaled contextual ancestor visualization plugin for [OAKS v1](https://g
 
 Load this plugin in any OAKS v1 shell using its versioned manifest URL:
 
-- **v0.1.1 manifest:** https://pewu.github.io/contextual-family-tree-oaks/v0.1.1/manifest.json
+- **v0.1.2 manifest:** https://pewu.github.io/contextual-family-tree-oaks/v0.1.2/manifest.json
 
 ## Features
 
@@ -40,3 +40,9 @@ Pushing a version tag matching `package.json#version` (for example `v0.1.0`) tri
 ## License
 
 GPL-3.0-or-later — see [LICENSE](LICENSE). Ported from [jlmborges/ContextualFamilyTrees](https://github.com/jlmborges/ContextualFamilyTrees) (Copyright © 2019–2026 José Luís Cabral de Moura Borges, upstream `GPL-2.0-or-later`).
+
+## Reading the chart
+
+The chart shows the selected root's unions, or their parents when both are known. An isolated person has no couple chart. Repeated unions with the same partner are combined. Remote sources load both partners’ ancestors and a bounded neighborhood (up to 250 starting people); branches and child counts can be incomplete.
+
+Click or press Space to select, double-click or press Enter to change the root. Fit resumes automatic fitting when the pane changes size.
