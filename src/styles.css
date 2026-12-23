@@ -5,7 +5,9 @@
   --cft-text: #1e293b;
   --cft-muted: #64748b;
   --cft-btn-hover: #f1f5f9;
-  --cft-accent: #1d4ed8;
+  --cft-accent: var(--oaks-accent, #1d4ed8);
+  --cft-selection: var(--oaks-selection, #0f172a);
+  --cft-selection-shadow: var(--oaks-selection-shadow, drop-shadow(0 0 4px rgba(15, 23, 42, 0.48)));
   --cft-hover-brightness: 0.96;
   --cft-shadow-alpha: 0.1;
   --cft-pill-shadow-alpha: 0.12;
@@ -18,7 +20,12 @@
   --cft-text: #f1f5f9;
   --cft-muted: #94a3b8;
   --cft-btn-hover: #334155;
-  --cft-accent: #2563eb;
+  --cft-accent: var(--oaks-accent, #2563eb);
+  --cft-selection: var(--oaks-selection, #f8fafc);
+  --cft-selection-shadow: var(
+    --oaks-selection-shadow,
+    drop-shadow(0 0 5px rgba(248, 250, 252, 0.55))
+  );
   --cft-hover-brightness: 1.16;
   --cft-shadow-alpha: 0.35;
   --cft-pill-shadow-alpha: 0.35;
@@ -90,9 +97,14 @@ body {
 
 .cft-target.cft-selected > rect,
 .cft-target.cft-selected > path {
-  stroke: var(--cft-accent);
+  stroke: var(--cft-selection);
   stroke-width: 2.5px;
   vector-effect: non-scaling-stroke;
+  filter: var(--cft-selection-shadow);
+}
+
+.cft-target:focus:not(:focus-visible) {
+  outline: none;
 }
 
 .cft-target:focus-visible {

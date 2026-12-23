@@ -8,7 +8,7 @@ Lifespan-scaled contextual ancestor visualization plugin for [OAKS v1](https://g
 
 Load this plugin in any OAKS v1 shell using its versioned manifest URL:
 
-- **v0.1.2 manifest:** https://pewu.github.io/contextual-family-tree-oaks/v0.1.2/manifest.json
+- **v0.1.3 manifest:** https://pewu.github.io/contextual-family-tree-oaks/v0.1.3/manifest.json
 
 ## Features
 
