@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@oaksjs/plugin':
-        specifier: ^0.1.9
-        version: 0.1.9
+        specifier: ^0.1.10
+        version: 0.1.10
     devDependencies:
       '@oaksjs/devtools':
         specifier: ^0.3.4
@@ -350,8 +350,8 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
-  '@oaksjs/plugin@0.1.9':
-    resolution: {integrity: sha512-7VZnMqQPvsC/Q/4K9+HWpVMDYojpURXj0Rv/mtMfg8NN6m7Kpv7WQwHqAQTTTwmB47zyWLgw/ZlNH5tD5s4Ovg==}
+  '@oaksjs/plugin@0.1.10':
+    resolution: {integrity: sha512-B7wgT/TCLGwUjEfmnMBLxNhkky7czNdI4p9y0zyzBHsOAu2AdEODw8DtPNpT5g+Inn4hgvFhcNgZNp61vWqs7g==}
 
   '@oaksjs/shell@0.2.7':
     resolution: {integrity: sha512-cagzq1kEA+vGg2SsDFaS0yvPCfVoLU6rpWSySHJ9+vh61o1aZbRO8DJxwioZKTBHyN147NymVQxrJtXSrxUThg==}
@@ -931,22 +931,22 @@ snapshots:
 
   '@oaksjs/datasource@0.2.7':
     dependencies:
-      '@oaksjs/plugin': 0.1.9
+      '@oaksjs/plugin': 0.1.10
       '@oaksjs/shell': 0.2.7
       fflate: 0.8.4
 
   '@oaksjs/devtools@0.3.4':
     dependencies:
       '@oaksjs/datasource': 0.2.7
-      '@oaksjs/plugin': 0.1.9
+      '@oaksjs/plugin': 0.1.10
       '@oaksjs/shell': 0.2.7
       esbuild: 0.25.12
 
-  '@oaksjs/plugin@0.1.9': {}
+  '@oaksjs/plugin@0.1.10': {}
 
   '@oaksjs/shell@0.2.7':
     dependencies:
-      '@oaksjs/plugin': 0.1.9
+      '@oaksjs/plugin': 0.1.10
 
   '@rollup/rollup-android-arm-eabi@4.71.1':
     optional: true
