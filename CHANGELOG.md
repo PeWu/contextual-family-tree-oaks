@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.1.4] - 2026-12-27
+
+- Add translations and localized plugin descriptions for 12 additional languages (Bulgarian, Czech, German, Spanish, Finnish, French, Hungarian, Italian, Dutch, Russian, Swedish, and Ukrainian), with primary-subtag locale matching.
+- Clarify and polish the plugin description wording.
+
 ## [0.1.3] - 2026-12-23
 
 - Switch the selected person highlight to a neutral border with a soft halo using the shared OAKS selection theme tokens.

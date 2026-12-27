@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { HubData, HubEvent, HubFamily, HubPerson, SimpleDate } from '@oaksjs/plugin';
 import { hubToCftPeople, resolveRootCouples } from './hub-adapter';
-import { getCftStrings } from './i18n';
+import { getCftStrings, SUPPORTED_LOCALES } from './i18n';
 import { loadGraph } from './loader';
 import { computeCft, coupleKey } from './preprocessing';
 import { DEFAULT_VISUAL_OPTIONS, renderCftSvg, renderLegendSvg } from './renderer';
@@ -429,8 +429,46 @@ describe('Contextual Family Trees (CFT)', () => {
     expect(result.svg).toContain(' C');
   });
 
-  it('renders localized graphical legend SVG in EN, PL, and PT', () => {
-    for (const loc of ['en', 'pl', 'pt'] as const) {
+  it('resolves all 15 locales with exact key and placeholder parity against English', () => {
+    expect(SUPPORTED_LOCALES).toHaveLength(15);
+    const en = getCftStrings('en');
+    const enKeys = Object.keys(en).sort();
+
+    for (const loc of SUPPORTED_LOCALES) {
+      const strings = getCftStrings(loc);
+      expect(Object.keys(strings).sort()).toEqual(enKeys);
+
+      for (const key of enKeys as Array<keyof typeof en>) {
+        expect(typeof strings[key]).toBe(typeof en[key]);
+        if (typeof strings[key] === 'string') {
+          expect((strings[key] as string).trim().length).toBeGreaterThan(0);
+        }
+      }
+
+      const title = strings.titleFor('Alice', 'Bob');
+      expect(title).toContain('Alice');
+      expect(title).toContain('Bob');
+      expect(strings.generatedOn('2026-12-27')).toContain('2026-12-27');
+      expect(strings.parentsCoupleNote('Charlie')).toContain('Charlie');
+
+      if (loc !== 'en') {
+        expect(strings.legendTitle).not.toBe(en.legendTitle);
+      }
+
+      // Primary-subtag extraction handles region, script, encoding, case, and whitespace
+      expect(getCftStrings(` ${loc.toUpperCase()}-XX_UTF.8@latin `)).toBe(strings);
+    }
+
+    expect(getCftStrings('de-DE')).toBe(getCftStrings('de'));
+    expect(getCftStrings('pt_BR.UTF-8')).toBe(getCftStrings('pt'));
+    expect(getCftStrings('zh-Hant')).toBe(en);
+    expect(getCftStrings('')).toBe(en);
+    expect(getCftStrings(undefined)).toBe(en);
+    expect(getCftStrings('constructor')).toBe(en);
+  });
+
+  it('renders localized graphical legend SVG in all 15 locales', () => {
+    for (const loc of SUPPORTED_LOCALES) {
       const strings = getCftStrings(loc);
       const legend = renderLegendSvg(DEFAULT_VISUAL_OPTIONS, strings);
       expect(legend).toContain('<svg ');
