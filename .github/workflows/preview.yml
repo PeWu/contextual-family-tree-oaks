@@ -1,0 +1,181 @@
+name: PR Preview (GitHub Pages)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release-gh-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      github.event.action != 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build preview bundle and manifest
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          OWNER_LOWER="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          PREVIEW_DIR="previews/pr-${PR_NUMBER}"
+          BUNDLE_URL="https://${OWNER_LOWER}.github.io/${REPO}/${PREVIEW_DIR}/plugin.js"
+          pnpm exec oaks pack \
+            --entry src/index.ts \
+            --out dist/plugin.js \
+            --manifest manifest.json \
+            --manifest-out dist/manifest.json \
+            --bundle-url "$BUNDLE_URL"
+          pnpm exec oaks validate --manifest dist/manifest.json --bundle dist/plugin.js
+
+      - name: Publish preview to gh-pages
+        id: publish
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          OWNER_LOWER="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          PREVIEW_DIR="previews/pr-${PR_NUMBER}"
+          PAGES_BASE="https://${OWNER_LOWER}.github.io/${REPO}"
+          MANIFEST_URL="${PAGES_BASE}/${PREVIEW_DIR}/manifest.json"
+          PLUGIN_ID="$(node -p 'JSON.parse(require("fs").readFileSync("dist/manifest.json","utf8")).id')"
+          SHA256="$(node -p 'JSON.parse(require("fs").readFileSync("dist/manifest.json","utf8")).sha256')"
+
+          GH_PAGES_DIR="$(mktemp -d)"
+          if git fetch origin gh-pages:refs/remotes/origin/gh-pages 2>/dev/null; then
+            git worktree add "$GH_PAGES_DIR" origin/gh-pages
+            git -C "$GH_PAGES_DIR" checkout -B gh-pages
+          else
+            git worktree add --orphan -b gh-pages "$GH_PAGES_DIR"
+          fi
+
+          rm -rf "$GH_PAGES_DIR/$PREVIEW_DIR"
+          mkdir -p "$GH_PAGES_DIR/$PREVIEW_DIR"
+          cp dist/plugin.js "$GH_PAGES_DIR/$PREVIEW_DIR/plugin.js"
+          cp dist/manifest.json "$GH_PAGES_DIR/$PREVIEW_DIR/manifest.json"
+          touch "$GH_PAGES_DIR/.nojekyll"
+
+          git -C "$GH_PAGES_DIR" config user.name "github-actions[bot]"
+          git -C "$GH_PAGES_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$GH_PAGES_DIR" add -A "$PREVIEW_DIR" .nojekyll
+          if ! git -C "$GH_PAGES_DIR" diff --cached --quiet; then
+            git -C "$GH_PAGES_DIR" commit -m "Publish PR #${PR_NUMBER} preview (${HEAD_SHA:0:7})"
+            git -C "$GH_PAGES_DIR" push origin gh-pages
+          fi
+
+          ENCODED_MANIFEST="$(MANIFEST_URL="$MANIFEST_URL" node -p 'encodeURIComponent(process.env.MANIFEST_URL)')"
+          STUDIO_URL="https://${OWNER_LOWER}.github.io/topola-studio/?plugin=${ENCODED_MANIFEST}"
+          COMPARE_URL="https://${OWNER_LOWER}.github.io/topola-studio/?panes=${PLUGIN_ID},${ENCODED_MANIFEST}"
+
+          {
+            echo "manifest_url=${MANIFEST_URL}"
+            echo "studio_url=${STUDIO_URL}"
+            echo "compare_url=${COMPARE_URL}"
+            echo "sha256=${SHA256}"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Preview for PR #${PR_NUMBER}"
+            echo ""
+            echo "- [Open in Topola Studio](${STUDIO_URL})"
+            echo "- [Compare side-by-side with released plugin](${COMPARE_URL})"
+            echo "- **Manifest URL:** \`${MANIFEST_URL}\`"
+            echo "- **Commit:** \`${HEAD_SHA:0:7}\` · **SHA-256:** \`${SHA256}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment preview link on PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_FULL: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MANIFEST_URL: ${{ steps.publish.outputs.manifest_url }}
+          STUDIO_URL: ${{ steps.publish.outputs.studio_url }}
+          COMPARE_URL: ${{ steps.publish.outputs.compare_url }}
+          SHA256: ${{ steps.publish.outputs.sha256 }}
+        run: |
+          MARKER="<!-- oaks-pr-preview -->"
+          BODY="$(cat <<EOF
+          ${MARKER}
+          ### PR Preview Ready
+
+          - [Open in Topola Studio](${STUDIO_URL})
+          - [Compare side-by-side with released plugin](${COMPARE_URL})
+          - **Manifest URL:** \`${MANIFEST_URL}\`
+          - **Commit:** \`${HEAD_SHA:0:7}\` · **SHA-256:** \`${SHA256}\`
+
+          <sub>GitHub Pages may take ~30–60 seconds to finish publishing after this comment updates.</sub>
+          EOF
+          )"
+          COMMENT_ID="$(gh api "repos/${REPO_FULL}/issues/${PR_NUMBER}/comments" \
+            --jq ".[] | select(.body | contains(\"${MARKER}\")) | .id" | head -n 1)"
+          if [ -n "$COMMENT_ID" ]; then
+            gh api -X PATCH "repos/${REPO_FULL}/issues/comments/${COMMENT_ID}" -f body="$BODY" >/dev/null
+          else
+            gh api -X POST "repos/${REPO_FULL}/issues/${PR_NUMBER}/comments" -f body="$BODY" >/dev/null
+          fi
+
+  cleanup:
+    if: >-
+      github.event.action == 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Remove preview from gh-pages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_FULL: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          PREVIEW_DIR="previews/pr-${PR_NUMBER}"
+          if ! git fetch origin gh-pages:refs/remotes/origin/gh-pages 2>/dev/null; then
+            exit 0
+          fi
+          GH_PAGES_DIR="$(mktemp -d)"
+          git worktree add "$GH_PAGES_DIR" origin/gh-pages
+          git -C "$GH_PAGES_DIR" checkout -B gh-pages
+
+          if [ -d "$GH_PAGES_DIR/$PREVIEW_DIR" ]; then
+            git -C "$GH_PAGES_DIR" rm -rf "$PREVIEW_DIR"
+            git -C "$GH_PAGES_DIR" config user.name "github-actions[bot]"
+            git -C "$GH_PAGES_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git -C "$GH_PAGES_DIR" commit -m "Remove PR #${PR_NUMBER} preview"
+            git -C "$GH_PAGES_DIR" push origin gh-pages
+          fi
+
+          MARKER="<!-- oaks-pr-preview -->"
+          COMMENT_ID="$(gh api "repos/${REPO_FULL}/issues/${PR_NUMBER}/comments" \
+            --jq ".[] | select(.body | contains(\"${MARKER}\")) | .id" | head -n 1)"
+          if [ -n "$COMMENT_ID" ]; then
+            BODY="$(printf '%s\nPR preview removed after closing this pull request.' "$MARKER")"
+            gh api -X PATCH "repos/${REPO_FULL}/issues/comments/${COMMENT_ID}" -f body="$BODY" >/dev/null
+          fi
