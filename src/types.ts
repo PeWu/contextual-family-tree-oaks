@@ -9,6 +9,7 @@ export type DateQualifier =
 export type CertaintyCode = 's' | 'n' | 'a' | 'd' | 'e' | 'c';
 export type UnionStatus = 'M' | 'D' | 'A' | 'O';
 export type ChildStatusCode = 'a' | 'g' | 'c' | 's' | 'm' | 'i' | 'n';
+export type ParentalFamilyOrder = 'biological' | 'non_biological' | 'source';
 
 export interface CftDate {
   year: number;
@@ -24,6 +25,22 @@ export interface CftMarriage {
   date: CftDate | null;
   split: CftDate | null;
   status: UnionStatus;
+}
+
+export interface CftFamilyRecord {
+  id: string;
+  father: string;
+  mother: string;
+  date: CftDate | null;
+  split: CftDate | null;
+  status: UnionStatus;
+  childIds: string[];
+}
+
+export interface CftParentRelationship {
+  familyId: string;
+  pair: [string, string];
+  biological: boolean;
 }
 
 export type CftNameParts = [
@@ -43,8 +60,12 @@ export interface CftPerson {
   alive: 'Y' | 'N';
   father: string;
   mother: string;
-  biologicalParentPairs: Array<[string, string]>;
-  hasBiologicalDescendants: boolean;
+  parentFamilyId: string | null;
+  parentBiological: boolean;
+  parentPairs: Array<[string, string]>;
+  parentRelationships: CftParentRelationship[];
+  hasDescendants: boolean;
+  families: CftFamilyRecord[];
   marriages: CftMarriage[];
 }
 
@@ -56,6 +77,8 @@ export interface CoupleRow {
   cas_status: UnionStatus | null;
   cas_split: number | null;
   cas_split_c: CertaintyCode | null;
+  individual_root?: boolean;
+  individual_only?: boolean;
 
   id_h: string | null;
   nome_h: string | null;
@@ -63,14 +86,19 @@ export interface CoupleRow {
   sex_h: 'M' | 'F' | 'U' | null;
   nasc_h: number | null;
   nasc_h_c: CertaintyCode | null;
+  nasc_h_range?: [number, number] | null;
   last_h: number | null;
   last_h_c: CertaintyCode | null;
+  last_h_range?: [number, number] | null;
   vivo_h: 'Y' | 'N' | null;
   pai_h: string | null;
   mae_h: string | null;
+  parent_biological_h?: boolean;
   cas_order_h: number | null;
   cas_total_h: number;
   cas_before_h: number;
+  family_before_h?: number;
+  family_after_h?: number;
 
   id_m: string | null;
   nome_m: string | null;
@@ -78,16 +106,22 @@ export interface CoupleRow {
   sex_m: 'M' | 'F' | 'U' | null;
   nasc_m: number | null;
   nasc_m_c: CertaintyCode | null;
+  nasc_m_range?: [number, number] | null;
   last_m: number | null;
   last_m_c: CertaintyCode | null;
+  last_m_range?: [number, number] | null;
   viva_m: 'Y' | 'N' | null;
   pai_m: string | null;
   mae_m: string | null;
+  parent_biological_m?: boolean;
   cas_order_m: number | null;
   cas_total_m: number;
   cas_before_m: number;
+  family_before_m?: number;
+  family_after_m?: number;
 
   child_ids: string[];
+  child_biological?: boolean[];
   filhos: number | null;
   genero: string | null;
   status: string | null;
@@ -100,6 +134,9 @@ export interface CoupleChoice {
   label: string;
   sortDate: CftDate | null;
   fromParents?: boolean;
+  familyId?: string;
+  individualOnly?: boolean;
+  rootChildIds?: string[];
 }
 
 export interface CftVisualOptions {
@@ -118,6 +155,8 @@ export interface CftVisualOptions {
   showDates: boolean;
   showAges: boolean;
   multipleMarriages: boolean;
+  showIndividualRoot: boolean;
+  parentalFamilyOrder: ParentalFamilyOrder;
   maxAge: number;
   autoCoupleSpan: boolean;
   coupleTimeSpan: number;

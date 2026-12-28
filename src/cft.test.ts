@@ -19,6 +19,7 @@ function mkPerson(opts: {
   birth?: SimpleDate;
   death?: SimpleDate;
   parentFamilyIds?: string[];
+  parentFamilyLinks?: HubPerson['parentFamilyLinks'];
   spouseFamilyIds?: string[];
 }): HubPerson {
   const events: HubEvent[] = [];
@@ -34,6 +35,7 @@ function mkPerson(opts: {
     },
     events,
     parentFamilyIds: opts.parentFamilyIds ?? [],
+    ...(opts.parentFamilyLinks ? { parentFamilyLinks: opts.parentFamilyLinks } : {}),
     spouseFamilyIds: opts.spouseFamilyIds ?? [],
     mediaIds: [],
   };
@@ -305,7 +307,7 @@ describe('Contextual Family Trees (CFT)', () => {
     for (const p of hub.people) if (['I1', 'I2'].includes(p.id)) p.sex = sex;
     const people = hubToCftPeople(hub);
     const child = people.get('C1')!;
-    child.biologicalParentPairs.push(['I2', 'I1']);
+    child.parentPairs.push(['I2', 'I1']);
     for (const id of ['I1', 'I2']) {
       const pair = resolveRootCouples(people, id).find((c) => c.key === coupleKey('I1', 'I2'))!;
       const root = computeCft(people, pair.husbandId, pair.wifeId, {
@@ -448,6 +450,7 @@ describe('Contextual Family Trees (CFT)', () => {
       const title = strings.titleFor('Alice', 'Bob');
       expect(title).toContain('Alice');
       expect(title).toContain('Bob');
+      expect(strings.titleForPerson('Alice')).toContain('Alice');
       expect(strings.generatedOn('2026-12-27')).toContain('2026-12-27');
       expect(strings.parentsCoupleNote('Charlie')).toContain('Charlie');
 
@@ -474,6 +477,8 @@ describe('Contextual Family Trees (CFT)', () => {
       expect(legend).toContain('<svg ');
       expect(legend).toContain(strings.legendTitle);
       expect(legend).toContain(strings.stateAncestor);
+      expect(legend).toContain(strings.legendNonBiological);
+      expect(legend).toContain('cft-legend-hatch-');
     }
   });
 
@@ -608,5 +613,262 @@ describe('Contextual Family Trees (CFT)', () => {
       (globalThis as unknown as { window: unknown }).window = origWindow;
       (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = origResizeObserver;
     }
+  });
+
+  it('supports individual roots, single-parent roots, and keeps root child glyph non-ancestor', () => {
+    const hub: HubData = {
+      people: [
+        mkPerson({
+          id: 'P1',
+          sex: 'M',
+          given: 'Father',
+          surname: 'One',
+          birth: { year: 1920, qualifier: 'exact' },
+          death: { year: 1990, qualifier: 'exact' },
+          spouseFamilyIds: ['F_PAR'],
+        }),
+        mkPerson({
+          id: 'P2',
+          sex: 'F',
+          given: 'Mother',
+          surname: 'One',
+          birth: { year: 1922, qualifier: 'exact' },
+          death: { year: 1995, qualifier: 'exact' },
+          spouseFamilyIds: ['F_PAR'],
+        }),
+        mkPerson({
+          id: 'SOLO',
+          sex: 'F',
+          given: 'Solo',
+          surname: 'Child',
+          birth: { year: 1950, qualifier: 'exact' },
+          parentFamilyIds: ['F_PAR'],
+        }),
+        mkPerson({
+          id: 'SP',
+          sex: 'M',
+          given: 'Single',
+          surname: 'Parent',
+          birth: { year: 1955, qualifier: 'exact' },
+          spouseFamilyIds: ['F_SP1', 'F_SP2'],
+        }),
+        mkPerson({ id: 'K1', sex: 'F', given: 'Kid', surname: 'One', parentFamilyIds: ['F_SP1'] }),
+        mkPerson({ id: 'K2', sex: 'M', given: 'Kid', surname: 'Two', parentFamilyIds: ['F_SP2'] }),
+      ],
+      families: [
+        mkFam({ id: 'F_PAR', p1: 'P1', p2: 'P2', children: ['SOLO'] }),
+        mkFam({ id: 'F_SP1', p1: 'SP', children: ['K1'] }),
+        mkFam({ id: 'F_SP2', p1: 'SP', children: ['K2'] }),
+      ],
+    };
+    const people = hubToCftPeople(hub);
+
+    // Default mode: solo person falls back to parents' couple; single-parent has no complete couple
+    expect(resolveRootCouples(people, 'SOLO')[0].fromParents).toBe(true);
+    expect(resolveRootCouples(people, 'SP')).toEqual([]);
+
+    // Individual-root mode: solo person gets standalone individual root
+    const soloChoices = resolveRootCouples(people, 'SOLO', { individualRoot: true });
+    expect(soloChoices).toHaveLength(1);
+    expect(soloChoices[0].individualOnly).toBe(true);
+    expect(soloChoices[0].husbandId).toBe('');
+    expect(soloChoices[0].wifeId).toBe('SOLO');
+
+    const soloRows = computeCft(people, soloChoices[0].husbandId, soloChoices[0].wifeId, {
+      generations: 4,
+      referenceYear: 2026,
+      individualOnly: true,
+      rootChildIds: [],
+    });
+    expect(soloRows[0].individual_root).toBe(true);
+    expect(soloRows[0].individual_only).toBe(true);
+    expect(soloRows[0].child_ids).toEqual([]);
+    // Parents are in slot 3 (index 2, mother's side of root); SOLO keeps non-ancestor status 's'
+    expect(soloRows[2].id_h).toBe('P1');
+    expect(soloRows[2].status).toBe('s');
+
+    const rendered = renderCftSvg(
+      { couples: soloRows, visibleGenerations: 3, referenceYear: 2026, treeName: 'T' },
+      { ...DEFAULT_VISUAL_OPTIONS, showIndividualRoot: true },
+      getCftStrings('en'),
+    );
+    expect(rendered.title).toBe('CFT for Solo Child');
+    expect(rendered.svg).toContain('data-person-id="SOLO"');
+
+    // Single-parent with two separate partnerless families keeps each family's children distinct
+    const spChoices = resolveRootCouples(people, 'SP', { individualRoot: true });
+    expect(spChoices.map((c) => c.key)).toEqual(['fam:F_SP1', 'fam:F_SP2']);
+    const spRows = computeCft(people, 'SP', '', {
+      generations: 3,
+      referenceYear: 2026,
+      rootFamilyId: 'F_SP1',
+      rootChildIds: spChoices[0].rootChildIds,
+    });
+    expect(spRows[0].individual_root).toBe(true);
+    expect(spRows[0].individual_only).toBeUndefined();
+    expect(spRows[0].child_ids).toEqual(['K1']);
+    expect(spRows[0].family_before_h).toBe(0);
+    expect(spRows[0].family_after_h).toBe(1);
+
+    // Force-single mode hides children and counts all formed families in side markers
+    const forcedRows = computeCft(people, 'SP', '', {
+      generations: 3,
+      referenceYear: 2026,
+      individualOnly: true,
+      rootChildIds: [],
+    });
+    expect(forcedRows[0].child_ids).toEqual([]);
+    expect(forcedRows[0].family_before_h).toBe(0);
+    expect(forcedRows[0].family_after_h).toBe(2);
+  });
+
+  it('classifies non-biological relationships, honors parentalFamilyOrder, and excludes sponsored/none from ancestry', () => {
+    const hub: HubData = {
+      people: [
+        mkPerson({
+          id: 'SP_DAD',
+          sex: 'M',
+          given: 'Sponsor',
+          surname: 'Dad',
+          spouseFamilyIds: ['F_SPONS'],
+        }),
+        mkPerson({
+          id: 'AD_DAD',
+          sex: 'M',
+          given: 'Adopt',
+          surname: 'Dad',
+          spouseFamilyIds: ['F_ADOPT'],
+        }),
+        mkPerson({
+          id: 'AD_MOM',
+          sex: 'F',
+          given: 'Adopt',
+          surname: 'Mom',
+          spouseFamilyIds: ['F_ADOPT'],
+        }),
+        mkPerson({
+          id: 'BIO_DAD',
+          sex: 'M',
+          given: 'Bio',
+          surname: 'Dad',
+          spouseFamilyIds: ['F_BIO'],
+        }),
+        mkPerson({
+          id: 'BIO_MOM',
+          sex: 'F',
+          given: 'Bio',
+          surname: 'Mom',
+          spouseFamilyIds: ['F_BIO'],
+        }),
+        mkPerson({
+          id: 'CH',
+          sex: 'M',
+          given: 'Child',
+          surname: 'One',
+          birth: { year: 1960, qualifier: 'exact' },
+          parentFamilyIds: ['F_SPONS', 'F_ADOPT', 'F_BIO'],
+          parentFamilyLinks: [
+            { familyId: 'F_SPONS', pedigree: 'sponsored' },
+            { familyId: 'F_ADOPT', pedigree: 'adopted' },
+          ],
+          spouseFamilyIds: ['F_OWN'],
+        }),
+        mkPerson({
+          id: 'PARTNER',
+          sex: 'F',
+          given: 'Pat',
+          surname: 'Ner',
+          birth: { year: 1962, qualifier: 'exact' },
+          spouseFamilyIds: ['F_OWN'],
+        }),
+      ],
+      families: [
+        mkFam({ id: 'F_SPONS', p1: 'SP_DAD', children: ['CH'] }),
+        mkFam({ id: 'F_ADOPT', p1: 'AD_DAD', p2: 'AD_MOM', children: ['CH'] }),
+        mkFam({ id: 'F_BIO', p1: 'BIO_DAD', p2: 'BIO_MOM', children: ['CH'] }),
+        mkFam({ id: 'F_OWN', p1: 'CH', p2: 'PARTNER' }),
+      ],
+    };
+
+    // Absent PEDI on F_BIO counts as biological; default selects biological first
+    const bioPeople = hubToCftPeople(hub, { parentalFamilyOrder: 'biological' });
+    expect(bioPeople.get('CH')?.father).toBe('BIO_DAD');
+    expect(bioPeople.get('CH')?.parentBiological).toBe(true);
+
+    // Non-biological first skips sponsored and selects F_ADOPT
+    const nonBioPeople = hubToCftPeople(hub, { parentalFamilyOrder: 'non_biological' });
+    expect(nonBioPeople.get('CH')?.father).toBe('AD_DAD');
+    expect(nonBioPeople.get('CH')?.parentBiological).toBe(false);
+
+    // Source order also skips sponsored (ineligible) and selects F_ADOPT
+    const srcPeople = hubToCftPeople(hub, { parentalFamilyOrder: 'source' });
+    expect(srcPeople.get('CH')?.father).toBe('AD_DAD');
+
+    // Hatched child glyph & dashed connector appear for non-biological parent link
+    const rows = computeCft(nonBioPeople, 'CH', 'PARTNER', { generations: 3, referenceYear: 2026 });
+    expect(rows[0].parent_biological_h).toBe(false);
+    expect(rows[1].child_biological).toEqual([false]);
+    const svg = renderCftSvg(
+      { couples: rows, visibleGenerations: 2, referenceYear: 2026, treeName: 'T' },
+      DEFAULT_VISUAL_OPTIONS,
+      getCftStrings('en'),
+    ).svg;
+    expect(svg).toContain('cft-tree-hatch-');
+    expect(svg).toContain('stroke-dasharray=');
+
+    // Sponsored family still keeps CH visible in its child list when rendered directly
+    const sponsRows = computeCft(bioPeople, 'SP_DAD', '', { generations: 2, referenceYear: 2026 });
+    expect(sponsRows[0].child_ids).toEqual(['CH']);
+    expect(sponsRows[0].child_biological).toEqual([false]);
+  });
+
+  it('renders both limits of birth/death year ranges without ellipsizing', () => {
+    const hub: HubData = {
+      people: [
+        mkPerson({
+          id: 'R1',
+          sex: 'M',
+          given: 'Range',
+          surname: 'One',
+          birth: { year: 1935, end: { year: 1937 }, qualifier: 'between' },
+          death: { year: 1998, end: { year: 2002 }, qualifier: 'between' },
+          spouseFamilyIds: ['F1'],
+        }),
+        mkPerson({
+          id: 'R2',
+          sex: 'F',
+          given: 'Range',
+          surname: 'Two',
+          birth: { year: 1940, qualifier: 'exact' },
+          spouseFamilyIds: ['F1'],
+        }),
+      ],
+      families: [mkFam({ id: 'F1', p1: 'R1', p2: 'R2' })],
+    };
+    const people = hubToCftPeople(hub);
+    const rows = computeCft(people, 'R1', 'R2', { generations: 3, referenceYear: 2026 });
+    expect(rows[0].nasc_h_range).toEqual([1935, 1937]);
+    expect(rows[0].last_h_range).toEqual([1998, 2002]);
+    const svg = renderCftSvg(
+      { couples: rows, visibleGenerations: 2, referenceYear: 2026, treeName: 'T' },
+      DEFAULT_VISUAL_OPTIONS,
+      getCftStrings('en'),
+    ).svg;
+    expect(svg).toMatch(/b\. 1935–(1937|37)</);
+    expect(svg).toContain('d. 1998–2002<');
+  });
+
+  it('filters empty IDs when lazy-loading a single-person root', async () => {
+    const hub: HubData = {
+      people: [mkPerson({ id: 'ALONE', sex: 'F', given: 'Alone', surname: 'Person' })],
+      families: [],
+    };
+    const getAncestors = vi.fn(async (_arg: { personId: string }) => ({ data: hub }));
+    const getPeople = vi.fn(async () => ({ data: hub }));
+    const ctx = { init: {}, getPeople, getAncestors };
+    await loadGraph(ctx as never, 'ALONE', null, 4, new AbortController().signal, {
+      individualRoot: true,
+    });
+    expect(getAncestors.mock.calls.map(([arg]) => arg.personId)).toEqual(['ALONE']);
   });
 });

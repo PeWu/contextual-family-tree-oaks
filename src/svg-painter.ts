@@ -9,7 +9,7 @@ import type { CftVisualOptions } from './types';
 
 export const MALE_COLOR = '#c9e6ed';
 export const FEMALE_COLOR = '#ffa5a5';
-export const UNKNOWN_COLOR = '#ffffff';
+export const UNKNOWN_COLOR = '#ebebeb';
 export const BACKGROUND_COLOR = '#ffffff';
 export const INK_COLOR = '#303030';
 export const STROKE_COLOR = '#555555';
@@ -305,6 +305,7 @@ export interface SvgPainterConfig {
   offsetY?: number;
   scale?: number;
   selectedStrokeColor?: string;
+  idPrefix?: string;
 }
 
 /**
@@ -321,6 +322,9 @@ export class SvgPainter {
   readonly offsetX: number;
   readonly offsetY: number;
   readonly selectedStrokeColor: string;
+  readonly idPrefix: string;
+  private clipCounter = 0;
+  readonly defs: string[] = [];
   readonly elements: string[] = [];
 
   constructor(private readonly cfg: SvgPainterConfig) {
@@ -333,6 +337,7 @@ export class SvgPainter {
     this.offsetX = cfg.offsetX ?? 0;
     this.offsetY = cfg.offsetY ?? 0;
     this.selectedStrokeColor = cfg.selectedStrokeColor ?? '#2563eb';
+    this.idPrefix = cfg.idPrefix ?? 'cft';
   }
 
   xy(x: number, y: number): Point2D {
@@ -361,13 +366,43 @@ export class SvgPainter {
     return `<g class="${cls}${sel}" data-person-id="${escXml(meta.personId)}"${a11y}>${titleEl}${inner}</g>`;
   }
 
+  private buildHatchOverlay(
+    clipShape: string,
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+  ): string {
+    if (x2 <= x1 || y2 <= y1) return '';
+    const step = Math.max(3.2 * this.scale, Math.min(x2 - x1, y2 - y1) * 0.35);
+    const h = y2 - y1;
+    const segs: string[] = [];
+    for (let x = x1 - h + step * 0.5; x < x2; x += step) {
+      segs.push(`M${fmt(x)},${fmt(y2)}L${fmt(x + h)},${fmt(y1)}`);
+    }
+    if (segs.length === 0) return '';
+    const clipId = `${this.idPrefix}-hatch-${++this.clipCounter}`;
+    this.defs.push(`<clipPath id="${clipId}">${clipShape}</clipPath>`);
+    const hatchSw = Math.min(this.strokeWidth(0.55), step * 0.3);
+    return (
+      `<g clip-path="url(#${clipId})" pointer-events="none">` +
+      `<path d="${segs.join('')}" fill="none" stroke="${escXml(this.options.strokeColor)}"` +
+      ` stroke-opacity="0.66" stroke-width="${fmt(hatchSw)}" /></g>`
+    );
+  }
+
   rect(
     x: number,
     y: number,
     w: number,
     h: number,
     fill: string,
-    opts: { dashed?: boolean; rounded?: boolean; interactive?: InteractiveMeta } = {},
+    opts: {
+      dashed?: boolean;
+      rounded?: boolean;
+      hatched?: boolean;
+      interactive?: InteractiveMeta;
+    } = {},
   ): void {
     if (h <= 0 || w <= 0) return;
     const [X, Y] = this.xy(x, y + h);
@@ -376,10 +411,12 @@ export class SvgPainter {
     const r = opts.rounded ? Math.min(W, H) * 0.1 : 0;
     const sw = this.strokeWidth(0.85);
     const rxAttr = r > 0.05 ? ` rx="${fmt(r)}" ry="${fmt(r)}"` : '';
-    const inner =
-      `<rect x="${fmt(X)}" y="${fmt(Y)}" width="${fmt(W)}" height="${fmt(H)}"${rxAttr}` +
-      ` fill="${escXml(fill)}" stroke="${escXml(this.options.strokeColor)}" stroke-width="${fmt(sw)}"${this.dashAttr(Boolean(opts.dashed))} />`;
-    this.elements.push(this.wrapInteractive(inner, opts.interactive));
+    const geom = `<rect x="${fmt(X)}" y="${fmt(Y)}" width="${fmt(W)}" height="${fmt(H)}"${rxAttr}`;
+    const base =
+      `${geom} fill="${escXml(fill)}" stroke="${escXml(this.options.strokeColor)}"` +
+      ` stroke-width="${fmt(sw)}"${this.dashAttr(Boolean(opts.dashed))} />`;
+    const hatch = opts.hatched ? this.buildHatchOverlay(`${geom} />`, X, Y, X + W, Y + H) : '';
+    this.elements.push(this.wrapInteractive(base + hatch, opts.interactive));
   }
 
   line(points: Point2D[], lw = 0.9, dashed = false, minWidth = 0): void {
@@ -422,6 +459,7 @@ export class SvgPainter {
     lw = 0.8,
     trimFactor = 0.08,
     interactive?: InteractiveMeta,
+    hatched = false,
   ): void {
     if (vertices.length < 3) return;
     let minEdge = Infinity;
@@ -454,21 +492,42 @@ export class SvgPainter {
       );
     }
     cmds.push('Z');
+    const dAttr = cmds.join(' ');
     const strokeAttrs =
       lw > 0
         ? ` stroke="${escXml(this.options.strokeColor)}" stroke-width="${fmt(this.strokeWidth(lw))}"`
         : ' stroke="none"';
-    const pathEl = `<path d="${cmds.join(' ')}" fill="${escXml(fill)}"${strokeAttrs} />`;
-    this.elements.push(this.wrapInteractive(pathEl, interactive));
+    const pathEl = `<path d="${dAttr}" fill="${escXml(fill)}"${strokeAttrs} />`;
+    let hatch = '';
+    if (hatched && lw > 0) {
+      let x1 = Infinity;
+      let y1 = Infinity;
+      let x2 = -Infinity;
+      let y2 = -Infinity;
+      for (const [vx, vy] of vertices) {
+        if (vx < x1) x1 = vx;
+        if (vy < y1) y1 = vy;
+        if (vx > x2) x2 = vx;
+        if (vy > y2) y2 = vy;
+      }
+      hatch = this.buildHatchOverlay(`<path d="${dAttr}" />`, x1, y1, x2, y2);
+    }
+    this.elements.push(this.wrapInteractive(pathEl + hatch, interactive));
   }
 
-  triangle(points: Point2D[], fill: string, interactive?: InteractiveMeta): void {
+  triangle(
+    points: Point2D[],
+    fill: string,
+    interactive?: InteractiveMeta,
+    opts: { hatched?: boolean } = {},
+  ): void {
     this.roundedPolygon(
       points.map(([px, py]) => this.xy(px, py)),
       fill,
       0.8,
       0.08,
       interactive,
+      Boolean(opts.hatched),
     );
   }
 
@@ -480,6 +539,10 @@ export class SvgPainter {
       `<circle cx="${fmt(cx)}" cy="${fmt(cy)}" r="${fmt(radius)}" fill="${escXml(fill)}"` +
         ` fill-opacity="${fmt(this.options.ringAlpha)}" stroke="${escXml(this.options.strokeColor)}" stroke-width="${fmt(sw)}" pointer-events="none" />`,
     );
+  }
+
+  textWidth(text: string, size: number): number {
+    return measureTextPx(text, size * this.scale) / Math.max(this.w, 1e-12);
   }
 
   textFits(text: string, size: number, maxWidth: number): boolean {
@@ -522,38 +585,48 @@ export class SvgPainter {
 
   arrow(
     points: Point2D[],
-    arrivalSide?: 'h' | 'm' | null,
+    arrivalSide?: 'h' | 'm' | 'top' | null,
     targetSize?: [number, number] | null,
+    opts: { controls?: [Point2D, Point2D]; dashed?: boolean } = {},
   ): void {
     const a = this.xy(points[0][0], points[0][1]);
     const b = this.xy(points[points.length - 1][0], points[points.length - 1][1]);
-    const controls = arrivalControls(
-      points,
-      connectorCurvature(points, this.options),
-      arrivalSide,
-      targetSize,
-      this.options.arrowReturnClearance,
-    );
+    const controls =
+      opts.controls ??
+      arrivalControls(
+        points,
+        connectorCurvature(points, this.options),
+        arrivalSide === 'top' ? null : arrivalSide,
+        targetSize,
+        this.options.arrowReturnClearance,
+      );
     const c1 = this.xy(controls[0][0], controls[0][1]);
     const c2 = this.xy(controls[1][0], controls[1][1]);
-    const sw = this.strokeWidth(0.8);
-    this.elements.push(
-      `<path d="M${fmt(a[0])},${fmt(a[1])} C${fmt(c1[0])},${fmt(c1[1])} ${fmt(c2[0])},${fmt(c2[1])} ${fmt(b[0])},${fmt(b[1])}"` +
-        ` fill="none" stroke="${escXml(this.options.strokeColor)}" stroke-width="${fmt(sw)}"` +
-        ` stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />`,
-    );
-
     const dx = b[0] - c2[0];
     const dy = b[1] - c2[1];
     const norm = Math.hypot(dx, dy);
-    if (norm < 1e-8) return;
-    const ux = dx / norm;
-    const uy = dy / norm;
-    const headScale = this.scale * this.lineScale * (1.5 * this.options.arrowheadFactor);
-    const length = 5 * headScale;
-    const half = 1.8 * headScale;
-    const left: Point2D = [b[0] - ux * length - uy * half, b[1] - uy * length + ux * half];
-    const right: Point2D = [b[0] - ux * length + uy * half, b[1] - uy * length - ux * half];
-    this.roundedPolygon([b, left, right], this.options.strokeColor, 0, 0.12);
+    const hasHead = norm >= 1e-8;
+    let left: Point2D = b;
+    let right: Point2D = b;
+    if (hasHead) {
+      const ux = dx / norm;
+      const uy = dy / norm;
+      const headScale = this.scale * this.lineScale * (1.5 * this.options.arrowheadFactor);
+      const length = 5 * headScale;
+      const half = 1.8 * headScale;
+      left = [b[0] - ux * length - uy * half, b[1] - uy * length + ux * half];
+      right = [b[0] - ux * length + uy * half, b[1] - uy * length - ux * half];
+    }
+    const shaftEnd: Point2D =
+      arrivalSide === 'top' && hasHead ? [(left[0] + right[0]) / 2, (left[1] + right[1]) / 2] : b;
+    const sw = this.strokeWidth(0.8);
+    this.elements.push(
+      `<path d="M${fmt(a[0])},${fmt(a[1])} C${fmt(c1[0])},${fmt(c1[1])} ${fmt(c2[0])},${fmt(c2[1])} ${fmt(shaftEnd[0])},${fmt(shaftEnd[1])}"` +
+        ` fill="none" stroke="${escXml(this.options.strokeColor)}" stroke-width="${fmt(sw)}"` +
+        ` stroke-linecap="round" stroke-linejoin="round"${this.dashAttr(Boolean(opts.dashed))} pointer-events="none" />`,
+    );
+    if (hasHead) {
+      this.roundedPolygon([b, left, right], this.options.strokeColor, 0, 0.12);
+    }
   }
 }

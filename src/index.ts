@@ -10,6 +10,7 @@
 import {
   createPlugin,
   type ExportFormat,
+  type HubData,
   type OaksPluginCallbacks,
   type InitPayload,
   type OaksPluginContext,
@@ -18,7 +19,7 @@ import {
 } from '@oaksjs/plugin';
 import { exportCftChart } from './export';
 import { loadGraph } from './loader';
-import { resolveRootCouples } from './hub-adapter';
+import { hubToCftPeople, makeIndividualRootChoice, resolveRootCouples } from './hub-adapter';
 import { getCftStrings } from './i18n';
 import { computeCft } from './preprocessing';
 import { renderCftSvg, renderLegendSvg } from './renderer';
@@ -27,6 +28,7 @@ import {
   buildVisualOptions,
   DEFAULT_SETTINGS,
   resolveAncestorGenerations,
+  resolveParentalFamilyOrder,
 } from './schema';
 import stylesCss from './styles.css';
 import type { CftPayload, CftPerson, CoupleChoice } from './types';
@@ -47,6 +49,7 @@ export function createCftPluginCallbacks(): OaksPluginCallbacks<'hub'> {
   let selectedCoupleKey: string | null = null;
   let settings: SettingsValues = { ...DEFAULT_SETTINGS };
 
+  let rawHub: HubData | null = null;
   let peopleMap = new Map<string, CftPerson>();
   let personNames = new Map<string, string>();
   let currentChoices: CoupleChoice[] = [];
@@ -380,8 +383,24 @@ export function createCftPluginCallbacks(): OaksPluginCallbacks<'hub'> {
       renderSvgOnly();
       return;
     }
+    const s = getCftStrings(locale);
+    const individualRoot = Boolean(settings.enableSinglePersonRoots ?? false);
     const targetPerson = rootPersonId ?? selectedPersonId;
-    currentChoices = resolveRootCouples(peopleMap, targetPerson);
+    currentChoices = resolveRootCouples(peopleMap, targetPerson, { individualRoot });
+    if (
+      individualRoot &&
+      targetPerson &&
+      currentChoices.length > 0 &&
+      !currentChoices[0].individualOnly
+    ) {
+      const target = peopleMap.get(targetPerson);
+      if (target) {
+        currentChoices = [
+          ...currentChoices,
+          { ...makeIndividualRootChoice(target), label: s.rootModeIndividual },
+        ];
+      }
+    }
 
     if (currentChoices.length === 0) {
       currentPayload = null;
@@ -406,6 +425,9 @@ export function createCftPluginCallbacks(): OaksPluginCallbacks<'hub'> {
       generations: visibleGens + 1,
       referenceYear,
       maxAge: opts.maxAge,
+      rootFamilyId: active.familyId ?? null,
+      individualOnly: active.individualOnly,
+      rootChildIds: active.rootChildIds ?? null,
     });
 
     currentPayload = {
@@ -426,6 +448,13 @@ export function createCftPluginCallbacks(): OaksPluginCallbacks<'hub'> {
     }
   }
 
+  function getLoadOptions() {
+    return {
+      parentalFamilyOrder: resolveParentalFamilyOrder(settings),
+      individualRoot: Boolean(settings.enableSinglePersonRoots ?? false),
+    };
+  }
+
   async function reload(): Promise<void> {
     if (!ctxRef) return;
     request?.abort();
@@ -435,6 +464,7 @@ export function createCftPluginCallbacks(): OaksPluginCallbacks<'hub'> {
     currentPayload = null;
     currentChoices = [];
     partial = false;
+    rawHub = null;
     peopleMap.clear();
     personNames.clear();
     updateCoupleBar();
@@ -447,8 +477,10 @@ export function createCftPluginCallbacks(): OaksPluginCallbacks<'hub'> {
         selectedCoupleKey,
         resolveAncestorGenerations(settings) + 2,
         signal,
+        getLoadOptions(),
       );
       if (signal.aborted) return;
+      rawHub = result.hub;
       peopleMap = result.people;
       partial = result.partial;
       personNames = new Map([...peopleMap].map(([id, p]) => [id, p.name]));
@@ -497,13 +529,34 @@ export function createCftPluginCallbacks(): OaksPluginCallbacks<'hub'> {
 
     onSettingsChange(next) {
       const prevGens = resolveAncestorGenerations(settings);
+      const prevOrder = resolveParentalFamilyOrder(settings);
+      const prevSingle = Boolean(settings.enableSinglePersonRoots ?? false);
       settings = { ...DEFAULT_SETTINGS, ...next };
       const nextGens = resolveAncestorGenerations(settings);
-      if (!isEagerSource && nextGens > prevGens) {
+      const nextOrder = resolveParentalFamilyOrder(settings);
+      const nextSingle = Boolean(settings.enableSinglePersonRoots ?? false);
+      if (
+        prevSingle &&
+        !nextSingle &&
+        selectedCoupleKey &&
+        (selectedCoupleKey.startsWith('individual:') || selectedCoupleKey.startsWith('fam:'))
+      ) {
+        selectedCoupleKey = null;
+      }
+      if (
+        !isEagerSource &&
+        (nextGens > prevGens || nextOrder !== prevOrder || (nextSingle && !prevSingle))
+      ) {
         void reload();
         return;
       }
-      recomputeAndRender(nextGens !== prevGens);
+      if (nextOrder !== prevOrder && rawHub) {
+        peopleMap = hubToCftPeople(rawHub, getLoadOptions());
+        personNames = new Map([...peopleMap].map(([id, p]) => [id, p.name]));
+      }
+      recomputeAndRender(
+        nextGens !== prevGens || nextOrder !== prevOrder || nextSingle !== prevSingle,
+      );
     },
 
     onLocaleChange(nextLocale, ctx) {
@@ -525,6 +578,7 @@ export function createCftPluginCallbacks(): OaksPluginCallbacks<'hub'> {
       window.removeEventListener('keydown', onEscape);
       rootEl?.remove();
       document.getElementById('cft-plugin-style')?.remove();
+      rawHub = null;
       currentPayload = null;
       viewport?.dispose();
       viewport = null;
