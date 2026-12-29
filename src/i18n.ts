@@ -21,6 +21,7 @@ import { uk } from './locales/uk';
 
 export interface CftStrings {
   titleFor: (husband: string, wife: string) => string;
+  titleForPerson: (person: string) => string;
   generatedOn: (date: string) => string;
   bornPrefix: string;
   diedPrefix: string;
@@ -45,6 +46,7 @@ export interface CftStrings {
   statePartner: string;
   stateDescendants: string;
   stateAncestor: string;
+  legendNonBiological: string;
   footDotted: string;
   footPrefixes: string;
   footDashed: string;
@@ -55,6 +57,7 @@ export interface CftStrings {
   btnZoomOut: string;
   btnFocusRoot: string;
   coupleLabel: string;
+  rootModeIndividual: string;
   parentsCoupleNote: (personName: string) => string;
   loading: string;
   retry: string;
@@ -69,11 +72,16 @@ export interface CftStrings {
   fMaxAge: string;
   fAutoSpan: string;
   fCoupleSpan: string;
+  fParentalFamilyOrder: string;
+  optOrderBiological: string;
+  optOrderNonBiological: string;
+  optOrderSource: string;
   fShowTitle: string;
   fShowFooter: string;
   fShowDates: string;
   fShowAges: string;
   fMultiMarriages: string;
+  fEnableSingleRoots: string;
   fFontFactor: string;
   fLineFactor: string;
   fArrowCurvature: string;

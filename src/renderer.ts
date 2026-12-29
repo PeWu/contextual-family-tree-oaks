@@ -25,6 +25,9 @@ import {
 } from './svg-painter';
 import type { CertaintyCode, CftNameParts, CftPayload, CftVisualOptions, CoupleRow } from './types';
 
+const MAX_GENERATION_GAP_FACTOR = 0.5;
+const METADATA_LINE_PITCH = 0.05;
+
 export const DEFAULT_VISUAL_OPTIONS: CftVisualOptions = {
   fontFactor: 1.0,
   titleFontFactor: 1.3,
@@ -41,6 +44,8 @@ export const DEFAULT_VISUAL_OPTIONS: CftVisualOptions = {
   showDates: true,
   showAges: true,
   multipleMarriages: true,
+  showIndividualRoot: false,
+  parentalFamilyOrder: 'biological',
   maxAge: 95,
   autoCoupleSpan: true,
   coupleTimeSpan: 100,
@@ -65,6 +70,7 @@ export class CftLayout {
   readonly boxHeight: number;
   readonly maxChildren: number;
   readonly maxAge: number;
+  readonly individualRoot: boolean;
 
   constructor(
     positions: Position[],
@@ -72,15 +78,18 @@ export class CftLayout {
     boxHeight: number,
     maxChildren: number,
     maxAge: number,
+    individualRoot = false,
   ) {
     this.positions = positions;
     this.boxWidth = boxWidth;
     this.boxHeight = boxHeight;
     this.maxChildren = maxChildren;
     this.maxAge = maxAge;
+    this.individualRoot = individualRoot;
   }
 
   widthAt(generation: number): number {
+    if (this.individualRoot && generation === 0) return this.boxWidth * 1.25;
     if (generation === 0) return this.boxWidth * 1.5;
     if (generation === 1) return this.boxWidth * 1.25;
     return this.boxWidth;
@@ -95,8 +104,10 @@ export interface Geometry {
 
 export interface EdgeSpec {
   points: Point2D[];
-  side: 'h' | 'm';
+  side: 'h' | 'm' | 'top';
   targetSize: [number, number];
+  controls?: [Point2D, Point2D];
+  dashed?: boolean;
 }
 
 export interface RenderCftResult {
@@ -164,7 +175,10 @@ export function layoutFor(rows: CoupleRow[], n: number, options: CftVisualOption
     throw new Error('Expected complete binary slots with an auxiliary generation.');
   }
   const h = Math.min(0.25, 0.975 / n);
-  const w = Math.min(0.08, 0.975 / 2 ** (n - 1) - 0.002) * (n <= 4 ? 1.4 : 1.0);
+  const individual = Boolean(rows[0]?.individual_root);
+  const w =
+    Math.min(0.08, 0.975 / 2 ** Math.max(0, n - 1 - (individual ? 1 : 0)) - 0.002) *
+    (n <= 4 ? 1.4 : 1.0);
   const ys: number[] = [n < 4 ? 0.25 : n === 4 ? 0.2 : n === 5 ? 0.15 : 0.1];
   for (let g = 1; g <= n; g++) {
     let y: number;
@@ -176,10 +190,15 @@ export function layoutFor(rows: CoupleRow[], n: number, options: CftVisualOption
     ys.push(y);
   }
   const positions: Position[] = [];
+  const rootHalf = rows[0]?.id_h ? 0 : 1;
   for (let i = 0; i < rows.length; i++) {
     const g = bitLength(i + 1) - 1;
     const k = i - (2 ** g - 1);
-    positions.push({ row: i, generation: g, x: (k + 0.5) / 2 ** g, y: ys[g] });
+    let x = (k + 0.5) / 2 ** g;
+    if (individual && g > 0) {
+      x = 2 * x - rootHalf;
+    }
+    positions.push({ row: i, generation: g, x, y: ys[g] });
   }
   let maxChildren = 10;
   const ages: number[] = [];
@@ -193,11 +212,11 @@ export function layoutFor(rows: CoupleRow[], n: number, options: CftVisualOption
   if (!options.autoCoupleSpan) {
     maxAge = options.coupleTimeSpan;
   }
-  return new CftLayout(positions, w, h, maxChildren, maxAge);
+  return new CftLayout(positions, w, h, maxChildren, maxAge, individual);
 }
 
 export function coupleKey(row: CoupleRow): string | null {
-  return row.id_h && row.id_m ? `${row.id_h}\0${row.id_m}` : null;
+  return row.id_h || row.id_m ? `${row.id_h ?? ''}\0${row.id_m ?? ''}` : null;
 }
 
 export function yearText(
@@ -212,6 +231,49 @@ export function yearText(
   if (certain === 'n') return '?';
   const prefix = certain === 'e' ? '~' : certain === 'a' ? '<' : certain === 'd' ? '>' : '';
   return prefix + String(Math.trunc(year));
+}
+
+export function dateLabel(
+  p: SvgPainter,
+  prefix: string,
+  year: number | null,
+  certain: CertaintyCode | null,
+  bounds: [number, number] | null | undefined,
+  size: number,
+  maxWidth: number,
+  living = false,
+  currentYear?: number,
+): [string, number] {
+  if (!bounds) {
+    const value = yearText(year, certain, living, currentYear);
+    return value ? [`${prefix} ${value}`, size] : ['', size];
+  }
+  const first = Math.trunc(bounds[0]);
+  const last = Math.trunc(bounds[1]);
+  const full = `${prefix} ${first}–${last}`;
+  const limit = maxWidth * 0.98;
+  if (p.textFits(full, size, limit)) {
+    return [full, size];
+  }
+  let compact = full;
+  if (
+    first >= 1000 &&
+    first <= 9999 &&
+    first !== last &&
+    Math.floor(first / 100) === Math.floor(last / 100)
+  ) {
+    compact = `${prefix} ${first}–${String(Math.abs(last) % 100).padStart(2, '0')}`;
+  }
+  if (p.textFits(compact, size, limit)) {
+    return [compact, size];
+  }
+  let fitted = size;
+  for (let i = 0; i < 32; i++) {
+    const width = p.textWidth(compact, fitted);
+    if (width <= limit) break;
+    fitted *= Math.min(0.9, (0.98 * limit) / Math.max(width, 1e-12));
+  }
+  return [compact, fitted];
 }
 
 export function nameWords(value: string | null | undefined): string[] {
@@ -453,15 +515,117 @@ function personTooltip(
   living: boolean,
   year: number,
   strings: CftStrings,
+  birthRange?: [number, number] | null,
+  deathRange?: [number, number] | null,
 ): string {
-  const bt = yearText(birth, bc);
-  const dt = yearText(death, dc, living, year);
+  const bt = birthRange
+    ? `${Math.trunc(birthRange[0])}–${Math.trunc(birthRange[1])}`
+    : yearText(birth, bc);
+  const dt = deathRange
+    ? `${Math.trunc(deathRange[0])}–${Math.trunc(deathRange[1])}`
+    : yearText(death, dc, living, year);
   const parts: string[] = [name || '?'];
   if (bt || dt) {
     const span = `${bt ? `${strings.bornPrefix} ${bt}` : ''}${bt && dt ? ' – ' : ''}${dt ? `${strings.diedPrefix} ${dt}` : ''}`;
     if (span) parts.push(span);
   }
   return parts.join('\n');
+}
+
+function drawIndividualLabels(
+  p: SvgPainter,
+  personId: string,
+  x: number,
+  low: number,
+  high: number,
+  w: number,
+  h: number,
+  fs: number,
+  nameLines: string[],
+  metaLines: Array<['left' | 'center', string, number]>,
+  lowerLimit: number,
+  gap: number,
+  unit: number,
+): void {
+  const specs: Array<{
+    mx: number;
+    text: string;
+    size: number;
+    align: 'left' | 'center';
+    maxWidth: number;
+    isName: boolean;
+  }> = nameLines.map((text) => ({
+    mx: x,
+    text,
+    size: fs,
+    align: 'center',
+    maxWidth: w * 0.46,
+    isName: true,
+  }));
+  for (const [align, text, size] of metaLines) {
+    specs.push({
+      mx: align === 'left' ? x - w * 0.195 : x,
+      text,
+      size,
+      align,
+      maxWidth: w * (align === 'left' ? 0.42 : 0.46),
+      isName: false,
+    });
+  }
+  if (specs.length === 0) return;
+
+  const boundary = nameLines.length > 0 && metaLines.length > 0 ? nameLines.length : null;
+  const computeOffsets = (scale: number): { offsets: number[]; total: number } => {
+    const offsets: number[] = [];
+    let cursor = 0;
+    for (let j = 0; j < specs.length; j++) {
+      const half = 0.62 * specs[j].size * scale * unit;
+      if (j === 0) {
+        cursor = gap * scale + half;
+      } else {
+        const prevHalf = 0.62 * specs[j - 1].size * scale * unit;
+        const isMeta = boundary !== null && j >= boundary;
+        const atBoundary = boundary !== null && j === boundary;
+        const nominal = (atBoundary ? 0.078 : isMeta ? METADATA_LINE_PITCH : 0.045) * h * scale;
+        const minSep = prevHalf + half + (atBoundary ? 0.02 * h * scale : 0.22 * (prevHalf + half));
+        cursor += Math.max(nominal, minSep);
+      }
+      offsets.push(cursor);
+    }
+    const lastHalf = 0.62 * specs[specs.length - 1].size * scale * unit;
+    return { offsets, total: offsets[offsets.length - 1] + lastHalf + gap * scale };
+  };
+
+  let scale = 1.0;
+  let { offsets, total } = computeOffsets(scale);
+  let origin = high;
+  const boxHeight = high - low;
+  if (total <= boxHeight) {
+    const centre = (boxHeight - total) / 2;
+    offsets = offsets.map((d) => d + centre);
+  } else {
+    origin = lowerLimit;
+    const available = Math.max(0, origin - 0.006);
+    while (total > available && scale > 0.1) {
+      scale *= 0.9;
+      ({ offsets, total } = computeOffsets(scale));
+    }
+  }
+
+  const labelMeta = { personId, kind: 'label' as const };
+  for (let j = 0; j < specs.length; j++) {
+    const spec = specs[j];
+    const yy = origin - offsets[j];
+    p.text(
+      spec.mx,
+      yy,
+      spec.text,
+      spec.size * scale,
+      spec.align,
+      spec.maxWidth,
+      spec.isName ? labelMeta : labelMeta,
+    );
+  }
 }
 
 function drawCouple(
@@ -479,7 +643,10 @@ function drawCouple(
   selectedPersonId?: string | null,
   personNames?: Map<string, string>,
 ): Geometry {
-  const x0 = x - w / 2;
+  let x0 = x - w / 2;
+  if (row.individual_root) {
+    x0 += row.id_h ? w / 4 : -w / 4;
+  }
   const y0 = y - h / 2;
   const life = 0.9 * h;
   const tri = 0.02 * h;
@@ -519,7 +686,8 @@ function drawCouple(
   const cw = layout.boxWidth / layout.maxChildren;
   const anchors = new Map<number, number>();
 
-  if (row.id_h && row.id_m) {
+  const biological = row.child_biological;
+  if (row.id_h || row.id_m) {
     for (let j = 0; j < childCount; j++) {
       const cx = x + (j - (childCount - 1) / 2) * cw;
       anchors.set(j, cx);
@@ -527,6 +695,7 @@ function drawCouple(
       const childId = row.child_ids[j] ?? null;
       const st = j < statuses.length ? statuses[j].toLowerCase() : 'n';
       const sex = j < genders.length ? genders[j].toUpperCase() : 'U';
+      const hatched = Boolean(biological && j < biological.length && !biological[j]);
       const color =
         sex === 'M' || sex === 'H'
           ? p.options.maleColor
@@ -545,7 +714,7 @@ function drawCouple(
 
       if (st in CHILD_BAR_FRACTIONS) {
         const bh = strip * CHILD_BAR_FRACTIONS[st];
-        p.rect(cx - cw / 2, base - bh, cw, bh, color, { rounded: true, interactive });
+        p.rect(cx - cw / 2, base - bh, cw, bh, color, { rounded: true, hatched, interactive });
       } else {
         p.triangle(
           [
@@ -555,6 +724,7 @@ function drawCouple(
           ],
           color,
           interactive,
+          { hatched },
         );
       }
       if (st === 'a' || st === 'g') {
@@ -608,9 +778,22 @@ function drawCouple(
     const bc = side === 'h' ? row.nasc_h_c : row.nasc_m_c;
     const lc = side === 'h' ? row.last_h_c : row.last_m_c;
     const fullName = side === 'h' ? row.nome_h : row.nome_m;
+    const birthRange = side === 'h' ? row.nasc_h_range : row.nasc_m_range;
+    const deathRange = side === 'h' ? row.last_h_range : row.last_m_range;
     const interactive = {
       personId: id,
-      tooltip: personTooltip(fullName, birth, bc, last, lc, living, year, strings),
+      tooltip: personTooltip(
+        fullName,
+        birth,
+        bc,
+        last,
+        lc,
+        living,
+        year,
+        strings,
+        birthRange,
+        deathRange,
+      ),
       kind: 'person' as const,
       selected: Boolean(selectedPersonId && id === selectedPersonId),
     };
@@ -619,7 +802,7 @@ function drawCouple(
       const low = base;
       const high = base + life;
       boxBounds[side] = [low, high];
-      p.rect(xx, base, w / 2, life, p.options.unknownColor, {
+      p.rect(xx, base, w / 2, life, p.options.backgroundColor, {
         dashed: true,
         rounded: true,
         interactive,
@@ -669,14 +852,36 @@ function drawCouple(
     for (const side of sides) {
       const id = side === 'h' ? row.id_h : row.id_m;
       if (!id) continue;
-      const total = side === 'h' ? row.cas_total_h : row.cas_total_m;
-      const order = (side === 'h' ? row.cas_order_h : row.cas_order_m) ?? 1;
-      const beforeRaw = side === 'h' ? row.cas_before_h : row.cas_before_m;
-      const before =
-        beforeRaw !== undefined && beforeRaw !== null ? beforeRaw : has ? order - 1 : 0;
-      const after = Math.max(0, total - before - (has ? 1 : 0));
+      const famBefore = side === 'h' ? row.family_before_h : row.family_before_m;
+      const famAfter = side === 'h' ? row.family_after_h : row.family_after_m;
+      let before: number;
+      let after: number;
+      if (famBefore !== undefined && famAfter !== undefined) {
+        before = famBefore;
+        after = famAfter;
+      } else {
+        const total = side === 'h' ? row.cas_total_h : row.cas_total_m;
+        const order = (side === 'h' ? row.cas_order_h : row.cas_order_m) ?? 1;
+        const beforeRaw = side === 'h' ? row.cas_before_h : row.cas_before_m;
+        before = beforeRaw !== undefined && beforeRaw !== null ? beforeRaw : has ? order - 1 : 0;
+        after = Math.max(0, total - before - (has ? 1 : 0));
+      }
       const edge = side === 'h' ? x0 : x0 + w;
       const inward = side === 'h' ? 1 : -1;
+      const bounds = boxBounds[side];
+      if (row.individual_only && bounds) {
+        const [low, high] = bounds;
+        const count = before + after;
+        const spacing = Math.min(0.025 * h, Math.max(0, high - low) / (count + 1));
+        for (let index = 0; index < count; index++) {
+          const yy = (high + low) / 2 + ((count - 1) / 2 - index) * spacing;
+          p.line([
+            [edge, yy],
+            [edge + inward * w * 0.025, yy],
+          ]);
+        }
+        continue;
+      }
       for (let offset = 1; offset <= before; offset++) {
         const yy = my + offset * 0.025 * h;
         p.line([
@@ -758,15 +963,25 @@ function drawCouple(
     const bc = side === 'h' ? row.nasc_h_c : row.nasc_m_c;
     const ec = side === 'h' ? row.last_h_c : row.last_m_c;
     const living = (side === 'h' ? row.vivo_h : row.viva_m) === 'Y';
-    const bt = yearText(birth, bc);
-    const dt = yearText(ending, ec, living, year);
+    const birthRange = side === 'h' ? row.nasc_h_range : row.nasc_m_range;
+    const deathRange = side === 'h' ? row.last_h_range : row.last_m_range;
 
     const metaLines: Array<['left' | 'center', string, number]> = [];
-    if (bt && p.options.showDates) {
-      metaLines.push(['left', `${strings.bornPrefix} ${bt}`, ds]);
-    }
-    if (dt && p.options.showDates) {
-      metaLines.push(['left', `${strings.diedPrefix} ${dt}`, ds]);
+    if (p.options.showDates) {
+      const [bt, bs] = dateLabel(p, strings.bornPrefix, birth, bc, birthRange, ds, w * 0.42);
+      const [dt, dsize] = dateLabel(
+        p,
+        strings.diedPrefix,
+        ending,
+        ec,
+        deathRange,
+        ds,
+        w * 0.42,
+        living,
+        year,
+      );
+      if (bt) metaLines.push(['left', bt, bs]);
+      if (dt) metaLines.push(['left', dt, dsize]);
     }
     if (
       p.options.showAges &&
@@ -779,7 +994,27 @@ function drawCouple(
       metaLines.push(['center', `(${mark}${Math.trunc(ending - birth)})`, ds * 0.89]);
     }
 
-    const metaIdeal = metaLines.map((_, j) => (0.042 + 0.04 * j) * h);
+    if (row.individual_root) {
+      const lowerLimit = childCount > 0 ? Math.min(low, childBottom) : low;
+      drawIndividualLabels(
+        p,
+        id,
+        xx,
+        low,
+        high,
+        w,
+        h,
+        fs,
+        nameLines,
+        metaLines,
+        lowerLimit,
+        gap,
+        unit,
+      );
+      return { marriageY: my, anchors, base: childBottom };
+    }
+
+    const metaIdeal = metaLines.map((_, j) => (0.042 + METADATA_LINE_PITCH * j) * h);
     const metaHalves = metaLines.map(([, , size]) => 0.62 * size * unit);
     const metaDist = labelDistances(metaIdeal, metaHalves, [my - high, my - low], gap);
     const metaPositions = metaDist.map((d) => my - d);
@@ -866,6 +1101,9 @@ export function rootTitle(row: CoupleRow, strings: CftStrings): string {
     }
     return raw;
   };
+  if (row.individual_root) {
+    return strings.titleForPerson(fullName(row.id_h ? 'h' : 'm'));
+  }
   return strings.titleFor(fullName('h'), fullName('m'));
 }
 
@@ -879,6 +1117,38 @@ export function figureFooter(payload: CftPayload, strings: CftStrings, generated
   return tree ? `${tree}  |  ${generated}` : generated;
 }
 
+function personBoxBounds(
+  row: CoupleRow,
+  pos: Position,
+  lay: CftLayout,
+  year: number,
+): Array<[number, number]> {
+  const h = lay.boxHeight;
+  const base = pos.y - 0.4 * h;
+  const life = 0.9 * h;
+  const ends = [numVal(row.last_h), numVal(row.last_m)];
+  const finiteEnds = ends.filter((v): v is number => v !== null);
+  const ymax = finiteEnds.length > 0 ? Math.max(...finiteEnds) : year;
+  const bounds: Array<[number, number]> = [];
+  const sides: Array<['h' | 'm', number | null]> = [
+    ['h', ends[0]],
+    ['m', ends[1]],
+  ];
+  for (const [side, ending] of sides) {
+    const id = side === 'h' ? row.id_h : row.id_m;
+    if (!id) continue;
+    const birth = numVal(side === 'h' ? row.nasc_h : row.nasc_m);
+    if (birth === null || ending === null) {
+      bounds.push([base, base + life]);
+    } else {
+      const low = base + ((ymax - ending) * life) / lay.maxAge;
+      const high = Math.max(low + 0.001, base + ((ymax - birth) * life) / lay.maxAge);
+      bounds.push([low, high]);
+    }
+  }
+  return bounds;
+}
+
 export function treeTop(rows: CoupleRow[], lay: CftLayout, visible: number, year: number): number {
   let top = 0;
   const seen = new Set<string>();
@@ -890,31 +1160,192 @@ export function treeTop(rows: CoupleRow[], lay: CftLayout, visible: number, year
       if (seen.has(key)) continue;
       seen.add(key);
     }
-    const h = lay.boxHeight;
-    const base = pos.y - 0.4 * h;
-    const life = 0.9 * h;
-    const ends = [numVal(row.last_h), numVal(row.last_m)];
-    const finiteEnds = ends.filter((v): v is number => v !== null);
-    const ymax = finiteEnds.length > 0 ? Math.max(...finiteEnds) : year;
-    const sides: Array<['h' | 'm', number | null]> = [
-      ['h', ends[0]],
-      ['m', ends[1]],
-    ];
-    for (const [side, ending] of sides) {
-      const id = side === 'h' ? row.id_h : row.id_m;
-      if (!id) continue;
-      const birth = numVal(side === 'h' ? row.nasc_h : row.nasc_m);
-      let high: number;
-      if (birth === null || ending === null) {
-        high = base + life;
-      } else {
-        const low = base + ((ymax - ending) * life) / lay.maxAge;
-        high = Math.max(low + 0.001, base + ((ymax - birth) * life) / lay.maxAge);
-      }
+    for (const [, high] of personBoxBounds(row, pos, lay, year)) {
       if (high > top) top = high;
     }
   }
   return top;
+}
+
+function generationEnvelopes(
+  rows: CoupleRow[],
+  lay: CftLayout,
+  n: number,
+  year: number,
+): Map<number, [number, number]> {
+  const extents = new Map<number, [number, number]>();
+  const seen = new Set<string>();
+  const limit = Math.min(rows.length, 2 ** n - 1);
+  for (let i = 0; i < limit; i++) {
+    const row = rows[i];
+    const pos = lay.positions[i];
+    const key = coupleKey(row);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const local: Position = { ...pos, y: 0 };
+    const bounds = personBoxBounds(row, local, lay, year);
+    if (bounds.length === 0) continue;
+    let low = Math.min(...bounds.map(([a]) => a));
+    let high = Math.max(...bounds.map(([, b]) => b));
+    if (numVal(row.filhos)) {
+      low = Math.min(low, -0.48 * lay.boxHeight);
+    }
+    const old = extents.get(pos.generation);
+    extents.set(
+      pos.generation,
+      old ? [Math.min(low, old[0]), Math.max(high, old[1])] : [low, high],
+    );
+  }
+  return extents;
+}
+
+function estimateRootBelowInk(
+  row: CoupleRow,
+  lay: CftLayout,
+  year: number,
+  w: number,
+  h: number,
+  opts: CftVisualOptions,
+): number {
+  if (!row.individual_root) return 0;
+  const local: Position = { ...lay.positions[0], y: 0 };
+  const bounds = personBoxBounds(row, local, lay, year);
+  if (bounds.length === 0) return 0;
+  const [low, high] = bounds[0];
+  const fs = Math.min(14, Math.max(2.6, lay.boxWidth * 1600 * 0.092)) * opts.fontFactor;
+  const ds = fs * 0.78;
+  const unit = w / 1600 / h;
+  const gap = Math.max(0.004 * lay.boxHeight, 0.12 * ds * unit);
+  const nameCount = 2;
+  const metaCount = (opts.showDates ? 2 : 0) + (opts.showAges ? 1 : 0);
+  const totalLines = nameCount + metaCount;
+  let total = 2 * gap + 0.62 * fs * unit + 0.62 * (metaCount > 0 ? ds : fs) * unit;
+  for (let j = 1; j < totalLines; j++) {
+    const atBoundary = metaCount > 0 && j === nameCount;
+    const isMeta = metaCount > 0 && j > nameCount;
+    total += (atBoundary ? 0.078 : isMeta ? METADATA_LINE_PITCH : 0.045) * lay.boxHeight;
+  }
+  if (total <= high - low) return 0;
+  return total;
+}
+
+export function spreadGenerations(
+  rows: CoupleRow[],
+  lay: CftLayout,
+  n: number,
+  year: number,
+  w: number,
+  h: number,
+  opts: CftVisualOptions,
+  availableTop: number,
+): CftLayout {
+  const bottom = 0.055;
+  const fs = Math.min(14, Math.max(2.6, lay.boxWidth * 1600 * 0.092)) * opts.fontFactor;
+  const topClearance = Math.max(0.03, (2.7 * fs * (w / 1600)) / h);
+  const top = availableTop - topClearance;
+  const capacity = Math.max(0.1, top - bottom);
+  const nominal = lay.boxHeight;
+  const ages: number[] = [];
+  for (const r of rows) {
+    if (r.nasc_h !== null && r.last_h !== null) ages.push(r.last_h - r.nasc_h);
+    if (r.nasc_m !== null && r.last_m !== null) ages.push(r.last_m - r.nasc_m);
+  }
+  const autoSpan = Math.max(100, 10 * Math.ceil((ages.length > 0 ? Math.max(...ages) : 100) / 10));
+  const ref = new CftLayout(
+    lay.positions,
+    lay.boxWidth,
+    lay.boxHeight,
+    lay.maxChildren,
+    Math.min(autoSpan, lay.maxAge),
+    lay.individualRoot,
+  );
+  const refBounds = generationEnvelopes(rows, ref, n, year);
+  const count = refBounds.size;
+  if (count === 0) return lay;
+
+  let cur = lay;
+  const minGap = n <= 4 ? 0.035 : 0.025;
+  const refOccupied = [...refBounds.values()].reduce((acc, [lo, hi]) => acc + (hi - lo), 0);
+  if (count > 1 && refOccupied > 0) {
+    const boxBudget = Math.max(0.1, capacity - (count - 1) * minGap);
+    cur = new CftLayout(
+      cur.positions,
+      cur.boxWidth,
+      nominal * Math.min(1.0, boxBudget / refOccupied),
+      cur.maxChildren,
+      cur.maxAge,
+      cur.individualRoot,
+    );
+  }
+
+  const measureExtents = (layout: CftLayout): Map<number, [number, number]> => {
+    const ext = generationEnvelopes(rows, layout, n, year);
+    const rootExt = ext.get(0);
+    if (rootExt && rows[0]?.individual_root) {
+      const below = estimateRootBelowInk(rows[0], layout, year, w, h, opts);
+      if (below > 0) {
+        ext.set(0, [rootExt[0] - below, rootExt[1]]);
+      }
+    }
+    return ext;
+  };
+
+  let extents = measureExtents(cur);
+  let occupied = [...extents.values()].reduce((acc, [lo, hi]) => acc + (hi - lo), 0);
+  if (count > 1 && occupied > capacity - (count - 1) * 0.012) {
+    const scale = Math.max(0.65, (capacity - (count - 1) * 0.012) / occupied);
+    cur = new CftLayout(
+      cur.positions,
+      cur.boxWidth,
+      cur.boxHeight * scale,
+      cur.maxChildren,
+      cur.maxAge,
+      cur.individualRoot,
+    );
+    extents = measureExtents(cur);
+    occupied = [...extents.values()].reduce((acc, [lo, hi]) => acc + (hi - lo), 0);
+  }
+
+  const generations = [...extents.keys()].sort((a, b) => a - b);
+  const gap =
+    count > 1
+      ? Math.min(
+          MAX_GENERATION_GAP_FACTOR * cur.boxHeight,
+          Math.max(0.012, (capacity - occupied) / (count - 1)),
+        )
+      : 0;
+  const heights = new Map<number, number>();
+  const unused = Math.max(0, capacity - occupied - (count - 1) * gap);
+  let y = bottom + unused / 2;
+  for (const g of generations) {
+    const [lo, hi] = extents.get(g)!;
+    heights.set(g, y - lo);
+    y += hi - lo + gap;
+  }
+
+  const ordinate = (g: number): number => {
+    const exact = heights.get(g);
+    if (exact !== undefined) return exact;
+    const prior = [...generations].reverse().find((i) => i < g);
+    const following = generations.find((i) => i > g);
+    if (prior !== undefined && following !== undefined) {
+      return (
+        heights.get(prior)! +
+        ((heights.get(following)! - heights.get(prior)!) * (g - prior)) / (following - prior)
+      );
+    }
+    if (prior !== undefined) return heights.get(prior)! + (g - prior) * cur.boxHeight;
+    return heights.get(following!)! - (following! - g) * cur.boxHeight;
+  };
+
+  return new CftLayout(
+    cur.positions.map((pos) => ({ ...pos, y: ordinate(pos.generation) })),
+    cur.boxWidth,
+    cur.boxHeight,
+    cur.maxChildren,
+    cur.maxAge,
+    cur.individualRoot,
+  );
 }
 
 export function treeGeometry(
@@ -971,6 +1402,9 @@ export function treeGeometry(
     const key = coupleKey(row);
     const targetPersonId = side === 'h' ? rows[target].id_h : rows[target].id_m;
     if (!key || !targetPersonId) continue;
+    const dashed = !(side === 'h'
+      ? (rows[target].parent_biological_h ?? true)
+      : (rows[target].parent_biological_m ?? true));
     const source = canonical.get(key)!;
     if (source >= visible) continue;
     const targetKey = coupleKey(rows[target]);
@@ -1014,11 +1448,36 @@ export function treeGeometry(
 
     const cx = geo[i].anchors.get(matchIdx)! + lay.positions[source].x - pos.x;
     const destPos = lay.positions[targetDisplay];
+    const targetSize: [number, number] = [lay.widthAt(destPos.generation), lay.boxHeight];
+    if (rows[targetDisplay].individual_root) {
+      const bounds = personBoxBounds(rows[targetDisplay], destPos, lay, year);
+      const high = bounds[0]?.[1] ?? destPos.y;
+      const sourceRow = rows[source];
+      const childStatus = String(sourceRow.status || '')[matchIdx]?.toLowerCase() ?? 'n';
+      const bh = lay.boxHeight;
+      let departure: number;
+      if (childStatus === 'a' || childStatus === 'g' || childStatus === 'c') {
+        departure = geo[source].base;
+      } else {
+        const fraction = CHILD_BAR_FRACTIONS[childStatus] ?? 0.33 / 2;
+        departure = geo[source].base + 0.08 * bh - 0.06 * bh * fraction;
+      }
+      const start: Point2D = [cx, departure];
+      const end: Point2D = [destPos.x, high];
+      const gapY = start[1] - end[1];
+      const controls: [Point2D, Point2D] = [
+        [start[0], start[1] - gapY / 3],
+        [end[0], end[1] + Math.max(Math.abs(gapY) / 3, 0.003)],
+      ];
+      edges.push({ points: [start, end], side: 'top', targetSize, controls, dashed });
+      continue;
+    }
     const dx = destPos.x + (side === 'h' ? -1 : 1) * (lay.widthAt(destPos.generation) / 2);
     edges.push({
       points: route([cx, geo[source].base], [dx, geo[targetDisplay].marriageY], side, i + 1),
       side,
-      targetSize: [lay.widthAt(destPos.generation), lay.boxHeight],
+      targetSize,
+      dashed,
     });
   }
 
@@ -1044,13 +1503,15 @@ export function treeHorizontalFactor(
     }
   }
   for (const edge of edges) {
-    const [c1, c2] = arrivalControls(
-      edge.points,
-      connectorCurvature(edge.points, opts),
-      edge.side,
-      edge.targetSize,
-      opts.arrowReturnClearance,
-    );
+    const [c1, c2] =
+      edge.controls ??
+      arrivalControls(
+        edge.points,
+        connectorCurvature(edge.points, opts),
+        edge.side === 'top' ? null : edge.side,
+        edge.targetSize,
+        opts.arrowReturnClearance,
+      );
     const [lo, hi] = cubicXBounds(edge.points[0], c1, c2, edge.points[edge.points.length - 1]);
     left = Math.min(left, lo);
     right = Math.max(right, hi);
@@ -1111,17 +1572,11 @@ export function renderCftSvg(
   }
 
   const availableTop = Math.max(0.01, 1 - band / h);
-  const extent = treeTop(rows, lay, visible, year) + 0.012;
-  const { drawn, edges } = treeGeometry(rows, lay, visible, year, strings);
-  const factor = Math.min(
-    1.0,
-    availableTop / Math.max(extent, 0.001),
-    treeHorizontalFactor(rows, lay, drawn, edges, options),
-  );
-  let verticalFactor = factor;
-  if (!options.showTitle) {
-    verticalFactor = Math.min(factor * 1.1, 1.0 / Math.max(extent, 0.001));
-  }
+  const spreadLay = spreadGenerations(rows, lay, n, year, w, h, options, availableTop);
+  const extent = treeTop(rows, spreadLay, visible, year) + 0.012;
+  const { drawn, edges } = treeGeometry(rows, spreadLay, visible, year, strings);
+  const factor = treeHorizontalFactor(rows, spreadLay, drawn, edges, options);
+  const verticalFactor = Math.min(1.0, availableTop / Math.max(extent, 0.001));
   const tw = w * factor;
   const th = h * verticalFactor;
   const tx = (w - tw) / 2;
@@ -1136,18 +1591,19 @@ export function renderCftSvg(
     lineScale: generationLineScale(n - 1),
     offsetX: tx,
     offsetY: ty,
+    idPrefix: 'cft-tree',
   });
 
   for (const i of drawn) {
-    const pos = lay.positions[i];
+    const pos = spreadLay.positions[i];
     drawCouple(
       treePainter,
       rows[i],
       pos.x,
       pos.y,
-      lay.widthAt(pos.generation),
-      lay.boxHeight,
-      lay,
+      spreadLay.widthAt(pos.generation),
+      spreadLay.boxHeight,
+      spreadLay,
       year,
       true,
       pos.generation,
@@ -1157,15 +1613,18 @@ export function renderCftSvg(
     );
   }
   for (const edge of edges) {
-    treePainter.arrow(edge.points, edge.side, edge.targetSize);
+    treePainter.arrow(edge.points, edge.side, edge.targetSize, {
+      controls: edge.controls,
+      dashed: edge.dashed,
+    });
   }
 
   if (options.showTitle) {
     titlePainter.text(0.5, 1 - band / (2 * h), title, titleSize);
   }
 
-  const root = lay.positions[0];
-  const rootRight = (tx + tw * (root.x + lay.widthAt(0) / 2)) / w;
+  const root = spreadLay.positions[0];
+  const rootRight = (tx + tw * (root.x + spreadLay.widthAt(0) / 2)) / w;
   const unit = titlePainter.scale / h;
   const footerWidth = 0.985 - rootRight - 0.015;
   if (options.showFooter && footerWidth > 0.005) {
@@ -1178,7 +1637,7 @@ export function renderCftSvg(
   const clipId = 'cft-tree-clip';
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="cft-svg" role="${extra.staticArt ? 'img' : 'region'}" aria-label="${escXml(title)}">` +
-    `<defs><clipPath id="${clipId}"><rect x="0" y="${band.toFixed(2)}" width="${w}" height="${(h - band).toFixed(2)}" /></clipPath></defs>` +
+    `<defs><clipPath id="${clipId}"><rect x="0" y="${band.toFixed(2)}" width="${w}" height="${(h - band).toFixed(2)}" /></clipPath>${treePainter.defs.join('')}</defs>` +
     `<rect x="0" y="0" width="${w}" height="${h}" fill="${escXml(options.backgroundColor)}" />` +
     `<g clip-path="url(#${clipId})">${treePainter.elements.join('')}</g>` +
     `<g>${titlePainter.elements.join('')}</g>` +
@@ -1241,7 +1700,13 @@ export function renderLegendSvg(options: CftVisualOptions, strings: CftStrings):
   const w = 660;
   const h = 760;
   const opts: CftVisualOptions = { ...options, arrowheadFactor: 2 / 3 };
-  const p = new SvgPainter({ width: w, height: h, options: opts, scale: 1.0 });
+  const p = new SvgPainter({
+    width: w,
+    height: h,
+    options: opts,
+    scale: 1.0,
+    idPrefix: 'cft-legend',
+  });
   const male = opts.maleColor;
   const female = opts.femaleColor;
 
@@ -1410,7 +1875,7 @@ export function renderLegendSvg(options: CftVisualOptions, strings: CftStrings):
   p.text(0.12, 0.442, strings.children, 15, 'left');
   for (let j = 0; j < states.length; j++) {
     const [state, color, label] = states[j];
-    const y = 0.399 - j * 0.047;
+    const y = 0.399 - j * 0.045;
     const height = 0.029;
     const used = height * (state === 'n' ? 0.33 : (CHILD_BAR_FRACTIONS[state] ?? 1));
     let base = y - height + used / 2;
@@ -1429,12 +1894,30 @@ export function renderLegendSvg(options: CftVisualOptions, strings: CftStrings):
     p.text(0.16, y, label, 14, 'left', 0.81);
   }
 
+  const nbY = 0.085;
+  const nbW = 0.037 * 0.85;
+  const nbH = 0.029 * 0.85;
+  p.rect(0.095 - nbW / 2, nbY - nbH / 2, nbW, nbH, male, { rounded: true, hatched: true });
+  p.arrow(
+    [
+      [0.095 + nbW / 2 + 0.004, nbY],
+      [0.13, nbY],
+      [0.145, nbY],
+    ],
+    null,
+    null,
+    { dashed: true },
+  );
+  p.text(0.16, nbY, strings.legendNonBiological, 14, 'left', 0.81);
+
   p.text(0.05, 0.055, strings.footDotted, 12, 'left');
   p.text(0.05, 0.033, strings.footPrefixes, 12, 'left');
   p.text(0.05, 0.011, strings.footDashed, 12, 'left');
 
+  const defsBlock = p.defs.length > 0 ? `<defs>${p.defs.join('')}</defs>` : '';
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="cft-legend-svg" role="img" aria-label="${escXml(strings.legendTitle)}">` +
+    defsBlock +
     `<rect x="0" y="0" width="${w}" height="${h}" fill="${escXml(opts.backgroundColor)}" />` +
     p.elements.join('') +
     `</svg>`

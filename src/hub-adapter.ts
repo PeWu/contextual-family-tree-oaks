@@ -9,13 +9,25 @@ import type { HubData, HubEvent, HubFamily, HubPerson, SimpleDate } from '@oaksj
 import { coupleKey, compareMarriageDates } from './preprocessing.js';
 import type {
   CftDate,
+  CftFamilyRecord,
   CftMarriage,
   CftNameParts,
+  CftParentRelationship,
   CftPerson,
   CoupleChoice,
   DateQualifier,
+  ParentalFamilyOrder,
   UnionStatus,
 } from './types.js';
+
+export interface HubToCftOptions {
+  parentalFamilyOrder?: ParentalFamilyOrder;
+}
+
+export interface ResolveRootOptions {
+  individualRoot?: boolean;
+  forceSingle?: boolean;
+}
 
 const BIRTH_FALLBACKS = new Set(['CHR', 'BAPM', 'CHRA']);
 const DEATH_FALLBACKS = new Set(['BURI', 'CREM']);
@@ -168,9 +180,31 @@ function buildNameParts(hp: HubPerson): CftNameParts {
   return [g, s, [[prefix, s, '']]];
 }
 
-export function hubToCftPeople(hub: HubData): Map<string, CftPerson> {
+function classifyPedigree(pedigree: string | undefined): {
+  biological: boolean;
+  ineligible: boolean;
+} {
+  // In OAKS Hub, absent pedigree means untyped (e.g. standard GEDCOM without PEDI).
+  // Treat untyped and 'birth' as biological; only explicit non-birth tags are hatched.
+  if (!pedigree) return { biological: true, ineligible: false };
+  const norm = pedigree.trim().toLowerCase();
+  if (!norm || norm === 'birth') return { biological: true, ineligible: false };
+  return {
+    biological: false,
+    ineligible: norm === 'sponsored' || norm === 'none',
+  };
+}
+
+function samePair(a: [string, string], b: [string, string]): boolean {
+  return a[0] === b[0] && a[1] === b[1];
+}
+
+export function hubToCftPeople(
+  hub: HubData,
+  options: HubToCftOptions = {},
+): Map<string, CftPerson> {
+  const parentalOrder: ParentalFamilyOrder = options.parentalFamilyOrder ?? 'biological';
   const peopleById = new Map<string, HubPerson>(hub.people.map((p) => [p.id, p]));
-  const familiesById = new Map<string, HubFamily>(hub.families.map((f) => [f.id, f]));
   const eventsById = new Map<string, HubEvent>((hub.events ?? []).map((e) => [e.id, e]));
 
   const resolveEvent = (ref: string | HubEvent): HubEvent | undefined =>
@@ -178,9 +212,9 @@ export function hubToCftPeople(hub: HubData): Map<string, CftPerson> {
 
   const familyPairs = new Map<
     string,
-    { father: string; mother: string; union: Omit<CftMarriage, 'spouse'> }
+    { father: string; mother: string; union: Omit<CftMarriage, 'spouse'>; childIds: string[] }
   >();
-  const childParents = new Map<string, Array<[string, string]>>();
+  const childParents = new Map<string, Array<{ familyId: string; pair: [string, string] }>>();
   const hasDesc = new Set<string>();
 
   for (const fam of hub.families) {
@@ -205,22 +239,22 @@ export function hubToCftPeople(hub: HubData): Map<string, CftPerson> {
       }
     }
 
-    // In GEDCOM, a couple family with both partners and no explicit unmarried marker is usually married
-    // Only mark status='M' when MARR exists (or split exists), otherwise 'O' (unmarried/unrecorded)
-    // Wait: if neither MARR nor DIV exists, CFT treats status='O' (no wedding ring drawn, couple still shown!)
     const status: UnionStatus = splitStatus ?? (hasMarriage ? 'M' : 'O');
+    const childIds = [...new Set(fam.childIds)];
     familyPairs.set(fam.id, {
       ...pair,
       union: { date: marrDate, split: splitDate, status },
+      childIds,
     });
 
-    for (const cid of fam.childIds) {
-      if (pair.father) hasDesc.add(pair.father);
-      if (pair.mother) hasDesc.add(pair.mother);
-      if (pair.father || pair.mother) {
+    if ((pair.father || pair.mother) && pair.father !== pair.mother) {
+      for (const cid of childIds) {
+        if (pair.father) hasDesc.add(pair.father);
+        if (pair.mother) hasDesc.add(pair.mother);
         const list = childParents.get(cid);
-        if (list) list.push([pair.father, pair.mother]);
-        else childParents.set(cid, [[pair.father, pair.mother]]);
+        const entry = { familyId: fam.id, pair: [pair.father, pair.mother] as [string, string] };
+        if (list) list.push(entry);
+        else childParents.set(cid, [entry]);
       }
     }
   }
@@ -257,27 +291,74 @@ export function hubToCftPeople(hub: HubData): Map<string, CftPerson> {
       if (d) lifeEvents.push(d);
     }
 
-    // Parent couples in recorded order
-    const parentPairs: Array<[string, string]> = [];
+    // Parental families in recorded order, keeping pedigree classification per family.
+    const pedigreeByFamily = new Map<string, string>();
+    for (const link of hp.parentFamilyLinks ?? []) {
+      if (!pedigreeByFamily.has(link.familyId)) {
+        pedigreeByFamily.set(link.familyId, link.pedigree);
+      }
+    }
+
+    interface ParentCandidate extends CftParentRelationship {
+      ineligible: boolean;
+    }
+    const candidates: ParentCandidate[] = [];
+    const seenFamilyIds = new Set<string>();
+    const addCandidate = (familyId: string, pair: [string, string]) => {
+      if (seenFamilyIds.has(familyId)) return;
+      if (!(pair[0] || pair[1]) || pair[0] === pair[1]) return;
+      seenFamilyIds.add(familyId);
+      const { biological, ineligible } = classifyPedigree(pedigreeByFamily.get(familyId));
+      candidates.push({ familyId, pair, biological, ineligible });
+    };
+
     for (const fid of hp.parentFamilyIds) {
       const fp = familyPairs.get(fid);
-      if (fp && (fp.father || fp.mother)) {
-        parentPairs.push([fp.father, fp.mother]);
-      }
+      if (fp) addCandidate(fid, [fp.father, fp.mother]);
     }
-    for (const pair of childParents.get(hp.id) ?? []) {
-      if (!parentPairs.some(([f, m]) => f === pair[0] && m === pair[1])) {
-        parentPairs.push(pair);
-      }
+    for (const entry of childParents.get(hp.id) ?? []) {
+      addCandidate(entry.familyId, entry.pair);
     }
-    const completeParent = parentPairs.find(([f, m]) => f && m && f !== m);
 
-    // Marriages (deduplicated per partner)
+    const eligible = candidates.filter((c) => !c.ineligible);
+    let selected: ParentCandidate | undefined;
+    if (parentalOrder === 'biological') {
+      selected = eligible.find((c) => c.biological) ?? eligible[0];
+    } else if (parentalOrder === 'non_biological') {
+      selected = eligible.find((c) => !c.biological) ?? eligible[0];
+    } else {
+      selected = eligible[0];
+    }
+
+    const parentPairs: Array<[string, string]> = [];
+    for (const c of candidates) {
+      if (!parentPairs.some((p) => samePair(p, c.pair))) {
+        parentPairs.push(c.pair);
+      }
+    }
+    const parentRelationships: CftParentRelationship[] = candidates.map(
+      ({ familyId, pair, biological }) => ({ familyId, pair, biological }),
+    );
+
+    // Recorded families in source order (including single-parent families without partner)
+    // and merged partner marriages for union geometry.
+    const families: CftFamilyRecord[] = [];
+    const seenSpouseFamilies = new Set<string>();
     const marriages: CftMarriage[] = [];
     for (const fid of hp.spouseFamilyIds) {
+      if (seenSpouseFamilies.has(fid)) continue;
+      seenSpouseFamilies.add(fid);
       const fp = familyPairs.get(fid);
-      if (!fp) continue;
-      const partner = fp.father === hp.id ? fp.mother : fp.mother === hp.id ? fp.father : '';
+      if (!fp || fp.father === fp.mother) continue;
+      if (fp.father !== hp.id && fp.mother !== hp.id) continue;
+      families.push({
+        id: fid,
+        father: fp.father,
+        mother: fp.mother,
+        ...fp.union,
+        childIds: fp.childIds,
+      });
+      const partner = fp.father === hp.id ? fp.mother : fp.father;
       if (!partner || partner === hp.id) continue;
       const m: CftMarriage = { spouse: partner, ...fp.union };
       const existing = marriages.find((x) => x.spouse === partner);
@@ -300,10 +381,14 @@ export function hubToCftPeople(hub: HubData): Map<string, CftPerson> {
       death: deathDate,
       lifeEvents,
       alive: hasDeathEvent ? 'N' : 'Y',
-      father: completeParent?.[0] ?? '',
-      mother: completeParent?.[1] ?? '',
-      biologicalParentPairs: parentPairs,
-      hasBiologicalDescendants: hasDesc.has(hp.id),
+      father: selected?.pair[0] ?? '',
+      mother: selected?.pair[1] ?? '',
+      parentFamilyId: selected?.familyId ?? null,
+      parentBiological: selected?.biological ?? true,
+      parentPairs,
+      parentRelationships,
+      hasDescendants: hasDesc.has(hp.id),
+      families,
       marriages,
     });
   }
@@ -311,20 +396,49 @@ export function hubToCftPeople(hub: HubData): Map<string, CftPerson> {
   return out;
 }
 
+function representativeFamilyId(person: CftPerson, hid: string, mid: string): string | undefined {
+  const matches = person.families.filter(
+    (f) => (f.father === hid && f.mother === mid) || (f.father === mid && f.mother === hid),
+  );
+  if (matches.length === 0) return undefined;
+  matches.sort((a, b) => compareMarriageDates(a.date, b.date) || a.id.localeCompare(b.id));
+  return matches[0].id;
+}
+
+/** Builds a synthetic standalone individual-root choice (no children shown). */
+export function makeIndividualRootChoice(person: CftPerson): CoupleChoice {
+  const isFemale = person.sex === 'F';
+  return {
+    key: `individual:${person.id}`,
+    husbandId: isFemale ? '' : person.id,
+    wifeId: isFemale ? person.id : '',
+    label: person.name,
+    sortDate: null,
+    individualOnly: true,
+    rootChildIds: [],
+  };
+}
+
 /**
- * Find all complete root couples available for `personId` (ordered by marriage date).
- * If the person has no complete marriage, falls back to their complete parents' couple only.
+ * Find all eligible root choices available for `personId` (ordered by marriage date).
+ * In default couple mode, falls back to the person's complete parents' couple.
+ * When `individualRoot` is enabled, single-parent families and standalone individual
+ * roots are also supported.
  */
 export function resolveRootCouples(
   people: Map<string, CftPerson>,
   personId: string | null,
+  options: ResolveRootOptions = {},
 ): CoupleChoice[] {
+  const individualRoot = Boolean(options.individualRoot);
+  const forceSingle = individualRoot && Boolean(options.forceSingle);
   const seen = new Set<string>();
   const makeChoice = (
     hid: string,
     mid: string,
     sortDate: CftDate | null,
     fromParents = false,
+    familyId?: string,
   ): CoupleChoice | null => {
     const h = people.get(hid);
     const w = people.get(mid);
@@ -340,39 +454,71 @@ export function resolveRootCouples(
       label: `${h.name} / ${w.name}${yr}`,
       sortDate,
       fromParents,
+      familyId,
     };
   };
 
   const active = personId ? people.get(personId) : undefined;
+  if (!active) return [];
+  if (forceSingle) return [makeIndividualRootChoice(active)];
+
   const direct: CoupleChoice[] = [];
 
-  if (active) {
-    for (const m of active.marriages) {
-      const spouse = people.get(m.spouse);
-      if (!spouse) continue;
-      // Put male left (h), female right (m)
-      let hid = active.id;
-      let mid = spouse.id;
-      if (active.sex === 'F' && spouse.sex !== 'F') {
-        hid = spouse.id;
-        mid = active.id;
-      } else if (spouse.sex === 'M' && active.sex !== 'M') {
-        hid = spouse.id;
-        mid = active.id;
-      }
-      const ch = makeChoice(hid, mid, m.date, false);
-      if (ch) direct.push(ch);
+  for (const m of active.marriages) {
+    const spouse = people.get(m.spouse);
+    if (!spouse) continue;
+    // Put male left (h), female right (m)
+    let hid = active.id;
+    let mid = spouse.id;
+    if (active.sex === 'F' && spouse.sex !== 'F') {
+      hid = spouse.id;
+      mid = active.id;
+    } else if (spouse.sex === 'M' && active.sex !== 'M') {
+      hid = spouse.id;
+      mid = active.id;
     }
-    direct.sort((a, b) => compareMarriageDates(a.sortDate, b.sortDate));
-    if (direct.length > 0) return direct;
+    const ch = makeChoice(hid, mid, m.date, false, representativeFamilyId(active, hid, mid));
+    if (ch) direct.push(ch);
+  }
 
-    // Fallback 1: active person's parents' complete couple
-    if (active.father && active.mother) {
-      const father = people.get(active.father);
-      const marr = father?.marriages.find((x) => x.spouse === active.mother)?.date ?? null;
-      const ch = makeChoice(active.father, active.mother, marr, true);
-      if (ch) return [ch];
+  if (individualRoot) {
+    for (const fam of active.families) {
+      if (fam.father && fam.mother) continue;
+      const isFather = fam.father === active.id;
+      const key = `fam:${fam.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      direct.push({
+        key,
+        husbandId: isFather ? active.id : '',
+        wifeId: isFather ? '' : active.id,
+        label: active.name,
+        sortDate: fam.date,
+        familyId: fam.id,
+        rootChildIds: [...fam.childIds],
+      });
     }
+  }
+
+  direct.sort((a, b) => compareMarriageDates(a.sortDate, b.sortDate));
+  if (direct.length > 0) return direct;
+
+  if (individualRoot) {
+    return [makeIndividualRootChoice(active)];
+  }
+
+  // Fallback 1: active person's parents' complete couple
+  if (active.father && active.mother) {
+    const father = people.get(active.father);
+    const marr = father?.marriages.find((x) => x.spouse === active.mother)?.date ?? null;
+    const ch = makeChoice(
+      active.father,
+      active.mother,
+      marr,
+      true,
+      active.parentFamilyId ?? undefined,
+    );
+    if (ch) return [ch];
   }
 
   return [];

@@ -16,7 +16,7 @@ import {
   STROKE_COLOR,
   UNKNOWN_COLOR,
 } from './svg-painter';
-import type { CftVisualOptions } from './types';
+import type { CftVisualOptions, ParentalFamilyOrder } from './types';
 
 /** Default plugin settings values. */
 export const DEFAULT_SETTINGS: SettingsValues = {
@@ -24,11 +24,13 @@ export const DEFAULT_SETTINGS: SettingsValues = {
   maxAge: 95,
   autoCoupleSpan: true,
   coupleTimeSpan: 100,
+  parentalFamilyOrder: 'biological',
   showTitle: false,
   showFooter: false,
   showDates: true,
   showAges: true,
   multipleMarriages: true,
+  enableSinglePersonRoots: false,
   fontFactor: 1.0,
   lineFactor: 1.0,
   arrowCurvature: 1.0,
@@ -46,6 +48,12 @@ export function clamp(v: number, lo: number, hi: number): number {
 /** Resolves the configured ancestor generation count (1..6). */
 export function resolveAncestorGenerations(settings: SettingsValues): number {
   return Math.round(clamp(Number(settings.ancestorGenerations ?? 3) || 3, 1, 6));
+}
+
+/** Resolves the configured parental family selection priority. */
+export function resolveParentalFamilyOrder(settings: SettingsValues): ParentalFamilyOrder {
+  const raw = settings.parentalFamilyOrder;
+  return raw === 'non_biological' || raw === 'source' ? raw : 'biological';
 }
 
 /** Builds the localized OAKS host settings schema for Contextual Family Trees. */
@@ -95,6 +103,17 @@ export function buildSchema(locale: string): SettingsSchema {
             step: 10,
             default: 100,
           },
+          {
+            key: 'parentalFamilyOrder',
+            type: 'select',
+            label: s.fParentalFamilyOrder,
+            options: [
+              { value: 'biological', label: s.optOrderBiological },
+              { value: 'non_biological', label: s.optOrderNonBiological },
+              { value: 'source', label: s.optOrderSource },
+            ],
+            default: 'biological',
+          },
         ],
       },
       {
@@ -130,6 +149,12 @@ export function buildSchema(locale: string): SettingsSchema {
             type: 'boolean',
             label: s.fMultiMarriages,
             default: true,
+          },
+          {
+            key: 'enableSinglePersonRoots',
+            type: 'boolean',
+            label: s.fEnableSingleRoots,
+            default: false,
           },
           {
             key: 'fontFactor',
@@ -220,12 +245,15 @@ export function buildVisualOptions(
     showDates: Boolean(settings.showDates ?? true),
     showAges: Boolean(settings.showAges ?? true),
     multipleMarriages: Boolean(settings.multipleMarriages ?? true),
+    showIndividualRoot: Boolean(settings.enableSinglePersonRoots ?? false),
+    parentalFamilyOrder: resolveParentalFamilyOrder(settings),
     maxAge: Math.round(clamp(Number(settings.maxAge ?? 95), 65, 130)),
     autoCoupleSpan: Boolean(settings.autoCoupleSpan ?? true),
     coupleTimeSpan: Math.round(clamp(Number(settings.coupleTimeSpan ?? 100), 100, 250)),
     maleColor: isDark && rawMale === MALE_COLOR ? '#1e3a5f' : rawMale,
     femaleColor: isDark && rawFemale === FEMALE_COLOR ? '#5c2635' : rawFemale,
-    unknownColor: isDark && rawUnknown === UNKNOWN_COLOR ? '#1e293b' : rawUnknown,
+    unknownColor:
+      isDark && (rawUnknown === UNKNOWN_COLOR || rawUnknown === '#ffffff') ? '#1e293b' : rawUnknown,
     backgroundColor: isDark ? '#0f172a' : BACKGROUND_COLOR,
     inkColor: isDark ? '#f1f5f9' : INK_COLOR,
     strokeColor: isDark ? '#94a3b8' : STROKE_COLOR,
